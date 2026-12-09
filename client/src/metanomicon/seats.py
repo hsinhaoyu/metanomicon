@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterable
 from .host import Host, scheme_string
 
 # What a seat says when it has nothing better to say.
-DEFAULT_REPLIES = {"choose-action": "pass", "debate": "#f", "vote": "no"}
+DEFAULT_REPLIES = {"choose-action": "pass", "message": "#f", "debate": "#f", "vote": "no"}
 
 
 class Seat:
@@ -24,6 +24,10 @@ class Seat:
 
     def respond(self, request: dict, host: Host) -> str:
         raise NotImplementedError
+
+    def receive_private(self, text: str, turn: int | None) -> None:
+        """A private notification for this seat alone (e.g. a message from
+        another seat). Seats that remember things override this."""
 
 
 class ScriptedSeat(Seat):
@@ -82,6 +86,7 @@ Inspect (any time):
   sim [STEPS]        simulate your draft bill
 Answer:
   pass | propose     (choose-action) pass, or propose your draft bill
+  to SEAT TEXT | skip   (message) send one private message, or none
   say TEXT | skip    (debate) give a speech, or stay silent
   yes [REASON] | no [REASON]   (vote)
   raw SCHEME         send any reply, e.g. raw (bribe)"""
@@ -154,6 +159,14 @@ class HumanSeat(Seat):
                 self.output("(no draft; type bill first)")
             else:
                 return f"(propose {self.draft})"
+        elif command == "to" and kind == "message":
+            seat, _, text = rest.partition(" ")
+            if not seat or not text.strip():
+                self.output("usage: to SEAT TEXT")
+            else:
+                return f"(to {seat} {scheme_string(text.strip())})"
+        elif command == "skip" and kind == "message":
+            return "#f"
         elif command == "say" and kind == "debate":
             return scheme_string(rest)
         elif command == "skip" and kind == "debate":

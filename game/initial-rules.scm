@@ -11,9 +11,12 @@
 ;;; Rules are loaded in order at every step, then `rule-table` is defined.
 ;;; Message shapes the host understands:
 ;;;   outbox: (request id seat kind payload) (notify seat-or-all text) (record entry)
+;;;   A notify to one seat is private: only that seat sees it, and it stays
+;;;   out of the public record.
 ;;;   inbox:  (reply id seat value)
 
 (variable scores (per-seat 0) "Points per player.")
+(variable message-length 500 "The longest private message, in characters; longer ones are cut.")
 
 (protect engine-step accept?)
 
@@ -64,6 +67,9 @@
 (rule tell "A notification to every player."
   (lambda (text) (list 'notify 'all text)))
 
+(rule tell-seat "A private notification to one seat."
+  (lambda (seat text) (list 'notify seat text)))
+
 (rule note "An entry in the public record."
   (lambda (entry) (list 'record entry)))
 
@@ -96,6 +102,7 @@
       (case name
         ((start) (begin-turn state))
         ((choosing) (handle-choice state inbox))
+        ((negotiating) (handle-messages state inbox))
         ((debating) (handle-speech state inbox))
         ((voting) (handle-votes state inbox))
         (else (error "unknown phase" phase))))))
@@ -148,7 +155,7 @@
                  (list (note (list 'pass player))
                        (tell (string-append (name->string player) " passes."))))))
 
-(rule act-propose "The propose action: puts a bill on the table and opens the debate. An invalid bill ends the turn."
+(rule act-propose "The propose action: puts a bill on the table and asks for private messages before the debate. An invalid bill ends the turn."
   (lambda (state player args)
     (let* ((bill (if (pair? args) (car args) #f))
            (problem (bill-problem state bill player)))
@@ -160,13 +167,13 @@
           (let ((state (state-set (state-set state 'pending
                                              (list (cons 'bill bill) (cons 'proposer player)))
                                   'debate '())))
-            (request-speech state (debate-order state player)
+            (request-messages state (debate-order state player)
                             (list (note (list 'proposal player bill))
                                   (tell (string-append (name->string player)
                                                        " proposes a bill.")))))))))
 
 ;;; ------------------------------------------------------------------
-;;; Debate and vote
+;;; Private messages, debate and vote
 
 (rule bill-payload "What a seat is shown when asked to debate or vote."
   (lambda (state)
@@ -174,6 +181,54 @@
       (list (list 'bill (alist-ref pending 'bill))
             (list 'proposer (alist-ref pending 'proposer))
             (list 'debate (state-ref state 'debate))))))
+
+(rule message-payload "What a seat is shown when asked for a private message: the bill, who it may write to, and the length limit."
+  (lambda (state seat)
+    (append (bill-payload state)
+            (list (list 'to (filter (lambda (s) (not (eq? s seat))) (state-ref state 'seats)))
+                  (list 'limit (var state 'message-length))))))
+
+(rule request-messages "Asks every seat at once for one private message about the bill on the table; the debate follows in the given order."
+  (lambda (state order out)
+    (let loop ((seats (state-ref state 'seats)) (state state) (out out))
+      (if (null? seats)
+          (cons (state-set state 'phase (list 'negotiating order)) out)
+          (let ((asked (ask state (car seats) 'message (message-payload state (car seats)))))
+            (loop (cdr seats) (car asked) (append out (list (cdr asked)))))))))
+
+(rule parse-message "Reads a private message: (to SEAT \"text\"), to another seat. Returns (seat . text), cut to message-length, or #f for silence or anything else."
+  (lambda (state sender reply)
+    (let ((v (and reply (reply-value reply)))
+          (limit (var state 'message-length)))
+      (and (list? v) (= (length v) 3) (eq? (car v) 'to)
+           (memq (cadr v) (state-ref state 'seats))
+           (not (eq? (cadr v) sender))
+           (nonblank-string? (caddr v))
+           (cons (cadr v)
+                 (if (> (string-length (caddr v)) limit)
+                     (substring (caddr v) 0 limit)
+                     (caddr v)))))))
+
+(rule handle-messages "Delivers each private message to its recipient alone, notes publicly who wrote to whom (not what), then opens the debate."
+  (lambda (state inbox)
+    (let ((order (cadr (state-ref state 'phase))))
+      (let loop ((seats (state-ref state 'seats)) (out '()))
+        (if (null? seats)
+            (request-speech state order out)
+            (let* ((sender (car seats))
+                   (m (parse-message state sender (find-reply inbox sender))))
+              (loop (cdr seats)
+                    (if m
+                        (append out
+                                (list (note (list 'message sender (car m)))
+                                      (tell (string-append (name->string sender)
+                                                           " sends a private message to "
+                                                           (name->string (car m)) "."))
+                                      (tell-seat (car m)
+                                                 (string-append "Private message from "
+                                                                (name->string sender) ": "
+                                                                (cdr m)))))
+                        out))))))))
 
 (rule request-speech "Asks the next debater for a speech, or opens the vote when everyone has spoken."
   (lambda (state remaining out)

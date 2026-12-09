@@ -69,6 +69,7 @@
 (check "when/unless" "(list (when #t 1 2) (unless #f 3))" "(2 3)")
 (check "begin" "(begin 1 2 3)" "3")
 (check "strings" "(list (string-append \"ab\" \"cd\") (string-length \"hello\") (substring \"hello\" 1 3) (string->symbol \"x\") (symbol->string 'y))" "(\"abcd\" 5 \"el\" x \"y\")")
+(check "string case" "(list (string-upcase \"abC\") (string-downcase \"ABc\"))" "(\"ABC\" \"abc\")")
 (check "string->number" "(list (string->number \"42\") (string->number \"1.5\") (string->number \"x\"))" "(42 #f #f)")
 (check "chars" "(list (char->integer #\\A) (char-upcase #\\a) (string->list \"ab\"))" "(65 #\\A (#\\a #\\b))")
 (check "equal?" "(list (equal? '(1 (2 #(3))) '(1 (2 #(3)))) (equal? \"a\" \"a\") (eq? 'a 'a) (equal? '(1) '(2)))" "(#t #t #t #f)")

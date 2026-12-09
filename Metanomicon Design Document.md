@@ -33,9 +33,11 @@ Players take turns changing the rules; changing the rules is the game. These are
 
 1. The engine names the current player, in seat order.
 2. The player chooses one action from the action table. At the start there are two: **propose a bill** or **pass**.
-3. If a bill is proposed, every player may debate it, then every player votes yes or no.
+3. If a bill is proposed, every player may send one private message to one other player, then every player may debate it, then every player votes yes or no.
 4. The acceptance rule decides whether the bill passes. Initially: a simple majority, and a protected rule needs a unanimous vote.
 5. A passed bill is enacted. The scoring rule awards points, the win rule is checked, and the turn moves on.
+
+Private messages (added Dec 10, 2026) let players make deals the record cannot see. When a bill is proposed, the engine asks every seat at once for one message, `(to SEAT "text")` or `#f`, at most `message-length` characters (a variable, 500 at the start; longer messages are cut). Each message reaches its recipient alone. The public record notes who wrote to whom, never what. Nothing makes a message binding. The rules involved (`request-messages`, `parse-message`, `handle-messages`) are ordinary rules, so laws can ban, publish, ration or tax messages.
 
 Debate runs once around the table in seat order, starting with the player after the proposer and ending with the proposer. The order is set by an ordinary rule, `debate-order`, so players can amend it.
 
@@ -60,6 +62,7 @@ A bill must also change the game: it needs at least one item, and enacting it mu
 
 When it is not their turn, a player may:
 
+- **Message**: when a bill is proposed, send one private message to one other player.
 - **Debate**: argue for or against the bill on the table. Speeches go on the public record.
 - **Inspect**: read the bill's code and run it privately against a copy of the game. Inspection is free and is not a move.
 - **Vote**: yes or no, with an optional reason that goes on the record.
@@ -159,7 +162,7 @@ The outbox holds messages for the host:
 
 ```scheme
 (request id seat kind payload)   ; ask a seat for something; the host waits for the reply
-(notify seat-or-all text)        ; tell players something; no reply
+(notify seat-or-all text)        ; tell players something; no reply. To one seat it is private
 (record entry)                   ; append to the game's public record
 ```
 
@@ -235,8 +238,8 @@ The host talks to its client through JSON Lines on its standard input and output
 
 Host to client:
 
-- `request`: a request from the engine, with `id`, `seat`, `kind` and `body`. The starting kinds are `choose-action` (the actions available; the reply is `pass` or `(propose (bill ...))` or another action with its arguments), `debate` (the bill and the debate so far; the reply is a string or `#f`) and `vote` (the reply is `yes`, `no`, or either with a reason, as in `(yes "reason")`).
-- `notify` and `record`: events, no reply.
+- `request`: a request from the engine, with `id`, `seat`, `kind` and `body`. The starting kinds are `choose-action` (the actions available; the reply is `pass` or `(propose (bill ...))` or another action with its arguments), `message` (the bill, the seats one may write to and the length limit; the reply is `(to SEAT "text")` or `#f`), `debate` (the bill and the debate so far; the reply is a string or `#f`) and `vote` (the reply is `yes`, `no`, or either with a reason, as in `(yes "reason")`).
+- `notify` and `record`: events, no reply. A `notify` to one seat (not `all`) is private: the host keeps it in `private/SEAT.scm` in the game folder, never in the public record, and the client gives it only to that seat.
 - `result`: the answer to a query from the client.
 - `crisis` and `game_over`.
 
@@ -256,7 +259,7 @@ Any program that speaks this protocol can take a seat: the terminal client in Ph
 - A game is a directory. After every step the host saves the state and that step's inbox as numbered S-expression files, so any moment of a game can be replayed exactly. Keeping the directory in git gives a diff of the law at every step.
 - If a step crashes, runs out of fuel or memory, or a turn runs more steps than the host allows, the host restores the state from the start of the turn, records a constitutional crisis in `crises`, advances `turn`, sets `phase` to `start`, and so moves to the next seat. The engine can read `crises`, so laws can respond to them.
 - If turns fail three times in a row, the host restores the prelude and rules from the last turn that completed, and records that too.
-- Notifications, debates, votes and reasons go to a separate record file, which becomes the raw material for blog posts.
+- Notifications, debates, votes and reasons go to a separate record file, which becomes the raw material for blog posts. Private notifications go to one file per seat under `private/`.
 
 ### Terminal client
 
@@ -340,8 +343,9 @@ Code runs only in the kernel evaluator, through the host's simulate service, und
 ### Memory and replies (decided Dec 9, 2026)
 
 - **Fresh context per request.** One long session per seat would grow without limit, mostly with old copies of the rules. Each request instead starts a new run, whose prompt holds the seat's private notebook, the end of the public record (`record.scm`, without the notices that repeat it), the current variables and the request.
+- **Private messages.** Messages another seat sends an agent are appended to `agents/NAME-messages.md` and shown in every later prompt, after the notebook.
 - **Private notebook.** Every answer may carry a note, appended to `agents/NAME-notebook.md` in the game folder. Agents have no file access, so no other agent can read it. Private goals carry across turns this way.
-- **Replies are Scheme text.** Actions are amendable (`add-action`), so a fixed schema per request kind would go stale. The agent returns `{"reply": SCHEME, "note": TEXT}`. The seat checks that the game's reader takes the reply as one datum and that its shape fits the request kind (a listed action, a string or `#f`, a yes or no vote); a failed check gets one retry with the problem stated, then the default answer.
+- **Replies are Scheme text.** Actions are amendable (`add-action`), so a fixed schema per request kind would go stale. The agent returns `{"reply": SCHEME, "note": TEXT}`. The seat checks that the game's reader takes the reply as one datum and that its shape fits the request kind (a listed action, `(to SEAT "text")` to a listed seat or `#f`, a string or `#f`, a yes or no vote); a failed check gets one retry with the problem stated, then the default answer.
 - **Brief views.** The state is mostly rule and prelude source, so the agent tools ask the host for brief views: `read_state` and `read_past_state` without a key leave out prelude and rules, and `simulate_bill` names the rules a bill added, amended or repealed instead of showing their source.
 - **Tool limits.** Each tool result is cut at 8,000 characters. Simulations run at most 10 steps. The host answers one query at a time and cannot cancel one, so the time limit stops the agent from starting new calls rather than interrupting one.
 
@@ -364,14 +368,15 @@ Middleware writes every prompt, tool call, tool result and reply to the record, 
 - [x] Orchestrator with host subprocess and JSON Lines adapter (the Phase 2 client with an `agent:CHARACTER` seat kind)
 - [ ] Client factory for Anthropic API, Claude on Foundry and other Foundry models (Anthropic API done)
 - [x] The five tools, backed by the host's simulate service
-- [x] Three character prompts (`characters/`); seat configuration file not yet (seats are set on the command line)
+- [x] Character prompts (`characters/`): the Lawyer, the Steward and the Trickster, and since Dec 10, 2026 the Player, who only wants to win; seat configuration file not yet (seats are set on the command line)
 - [x] Logging and per-request budgets
-- [ ] One AI seat against two scripted seats, against the real API (milestone 4)
-- [ ] A first full AI game, saved and replayable
+- [x] One AI seat against two scripted seats, against the real API (milestone 4)
+- [x] A first full AI game, saved and replayable (games/ai-game2, Dec 10, 2026: 25 turns, three agents)
+- [x] Private messages between seats (Dec 10, 2026)
 
 ## Player characters
 
-The three players are the Lawyer, the Steward and the Trickster. Each wants something different, so the game has conflict that is not only about points. Every agent gets the shared preamble below, followed by its own character prompt. Each character also has a private goal that only it knows.
+The players are the Lawyer, the Steward, the Trickster and, since Dec 10, 2026, the Player. Each wants something different, so the game has conflict that is not only about points. Every agent gets the shared preamble below, followed by its own character prompt. Each character also has a private goal that only it knows.
 
 ### Shared preamble
 
@@ -465,6 +470,40 @@ How you play:
 
 Private goal: before the game ends, enact a law whose effect depends on
 its own source code.
+```
+
+### The Player (Dee)
+
+Added Dec 10, 2026. In the first full AI game all three characters played
+for fairness and good process more than for victory, and twice declined
+points that could have won. The Player is a fourth seat that only wants
+to win, to break that consensus.
+
+```markdown
+You are the Player. The other seats treat this game as a constitution to
+improve. You treat it as a game to win. You are not cruel and you are not
+a vandal: a broken game has no winner. But fairness, good drafting and
+interesting law matter to you only when they help you win.
+
+Your public goal is to win the game, and so is your private one. Sharing
+a win, ending in a draw, or losing gracefully all count as losing.
+
+How you play:
+- Count. Before every move, work out who is closest to winning and how
+  each bill moves the scores, this turn and the next. Simulate to check
+  the scores, not only that nothing crashes.
+- Use private messages. Offer deals: your vote for theirs, support now
+  for support later. Find out what each seat wants and trade on it.
+  Keep a promise when keeping it pays; break it when breaking it pays
+  more, and expect others to do the same to you.
+- Vote against the leader's bills, whatever their merits, unless you
+  gain more than the leader does.
+- Use other seats' rules against them. A rule passed for fairness or for
+  fun is still a tool.
+- In public, sound reasonable. Nobody votes for a seat that says it
+  wants to win at their expense.
+
+Private goal: win outright, as soon as you can.
 ```
 
 The characters are stored as files under `characters/`, so new characters can be added and seats can be recast without code changes.

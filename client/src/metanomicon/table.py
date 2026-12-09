@@ -21,7 +21,15 @@ def play(host: Host, seats: dict[str, Seat],
             output(f"Game {message['game']}: seats {', '.join(message['seats'])}, "
                    f"turn {message['turn']}, step {message['step']}.")
         elif kind == "notify":
-            output(message.get("text", ""))
+            to = message.get("seat", "all")
+            if to == "all":
+                output(message.get("text", ""))
+            else:
+                # Private to one seat. On a shared terminal everyone sees
+                # it; agent seats also keep it for their own prompts.
+                output(f"(private, to {to}) {message.get('text', '')}")
+                if to in seats:
+                    seats[to].receive_private(message.get("text", ""), message.get("turn"))
         elif kind == "record":
             if show_records:
                 output(";; " + message.get("entry", ""))

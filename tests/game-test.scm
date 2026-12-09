@@ -318,6 +318,76 @@
        (r (run-scheme state "(var state 'scores)" default-fuel default-memory)))
   (check "run-scheme sees the state" (equal? r '(ok ((ada . 0) (bob . 0) (cy . 0)))) r))
 
+;;; ------------------------------------------------------------------
+;;; Private messages: one per seat after a proposal, before the debate
+
+(define (notifies events)
+  (let loop ((es events) (acc '()))
+    (cond ((null? es) (reverse acc))
+          ((eq? (caar es) 'outbox)
+           (loop (cdr es) (append (reverse (filter-msgs 'notify (cadar es))) acc)))
+          (else (loop (cdr es) acc)))))
+
+(define long-text (make-string 600 #\x))
+
+(define (contains? text pat)
+  (let loop ((i 0))
+    (cond ((> (+ i (string-length pat)) (string-length text)) #f)
+          ((string=? (substring text i (+ i (string-length pat))) pat) #t)
+          (else (loop (+ i 1))))))
+
+(define (message-script seat kind)
+  (case seat
+    ((ada) '(to bob "Vote yes and I back your next bill."))
+    ((bob) '(to zed "There is no zed."))          ; not a seat: ignored
+    ((cy) (list 'to 'ada long-text))))            ; too long: cut
+
+(let* ((d (new-game))
+       (base (proposer-script 'ada gold-bill all-yes))
+       (events (play d (lambda (state seat kind payload)
+                         (if (eq? kind 'message)
+                             (message-script seat kind)
+                             (base state seat kind payload)))
+                     1))
+       (recs (records events))
+       (ns (notifies events))
+       (private (filter (lambda (n) (not (eq? (cadr n) 'all))) ns)))
+  (check "who wrote to whom is public"
+         (equal? (filter (lambda (r) (eq? (car r) 'message)) recs)
+                 '((message ada bob) (message cy ada)))
+         recs)
+  (check "a message goes to its recipient alone"
+         (member '(notify bob "Private message from ada: Vote yes and I back your next bill.")
+                 private)
+         private)
+  (check "a long message is cut to message-length"
+         (let ((to-ada (find (lambda (n) (eq? (cadr n) 'ada)) private)))
+           (and to-ada (= (string-length (caddr to-ada))
+                          (+ (string-length "Private message from cy: ") 500))))
+         private)
+  (check "only valid messages are delivered" (= (length private) 2) private)
+  (check "message text never reaches the public record or public notices"
+         (not (any (lambda (n) (and (eq? (cadr n) 'all) (string? (caddr n))
+                                    (contains? (caddr n) "back your next bill")))
+                   ns))
+         ns)
+  (check "the debate follows the messages"
+         (equal? (map cadr (filter (lambda (r) (eq? (car r) 'speech)) recs)) '(bob cy ada))
+         recs)
+  (check "the bill still passes" (assq 'gold (sref (driver-state d) 'variables))))
+
+;;; Silence, a message to oneself and a malformed reply send nothing.
+(let* ((d (new-game))
+       (base (proposer-script 'ada gold-bill all-yes))
+       (events (play d (lambda (state seat kind payload)
+                         (if (eq? kind 'message)
+                             (case seat ((ada) '(to ada "Note to self.")) ((bob) '(to cy)) (else #f))
+                             (base state seat kind payload)))
+                     1)))
+  (check "no valid messages, none sent"
+         (null? (filter (lambda (r) (eq? (car r) 'message)) (records events)))
+         (records events)))
+
 (newline)
 (display passed) (display " passed, ")
 (display failed) (display " failed") (newline)

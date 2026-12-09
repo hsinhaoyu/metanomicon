@@ -10,6 +10,7 @@
 ;;   DIR/meta.scm          seats, budgets, recovery bookkeeping
 ;;   DIR/steps/NNNNNN.scm  one file per step: inbox, result, outbox, state
 ;;   DIR/record.scm        the public record: notices, speeches, votes, crises
+;;   DIR/private/SEAT.scm  private notifications to one seat (never public)
 
 (import (scheme base) (scheme write) (scheme read) (scheme file) (scheme cxr)
         (scheme process-context) (srfi 1)
@@ -69,6 +70,16 @@
   (set! record (cons entry record))
   (write-forms (string-append game-dir "/record.scm") (reverse record)
                ";; The public record of the game"))
+
+;; A notification to one seat is private: it goes to that seat's own
+;; file, never to the public record.
+(define (add-private! seat turn message)
+  (let* ((folder (string-append game-dir "/private"))
+         (path (string-append folder "/" (text seat) ".scm"))
+         (old (if (file-exists? path) (read-forms path) '())))
+    (ensure-directory folder)
+    (write-forms path (append old (list (list 'notice turn message)))
+                 (string-append ";; Private notifications to " (text seat)))))
 
 ;;; ------------------------------------------------------------------
 ;;; Queries from players
@@ -197,8 +208,11 @@
           (let ((m (car ms)))
             (case (car m)
               ((notify)
-               (add-record! (list 'notice (cadr m) (caddr m)))
-               (send! (list (cons 'type "notify") (cons 'seat (cadr m))
+               (if (eq? (cadr m) 'all)
+                   (add-record! (list 'notice (cadr m) (caddr m)))
+                   (add-private! (cadr m) turn (caddr m)))
+               (send! (list (cons 'type "notify") (cons 'seat (text (cadr m)))
+                            (cons 'turn turn)
                             (cons 'text (text (caddr m)))))
                (loop (cdr ms) requests))
               ((record)

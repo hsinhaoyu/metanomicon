@@ -31,6 +31,7 @@ from .seats import BILL_TEMPLATE, DEFAULT_REPLIES, Seat
 TOOL_OUTPUT_LIMIT = 8_000    # characters of one tool result the agent sees
 DIGEST_LIMIT = 12_000        # characters of the public record in each prompt
 NOTEBOOK_LIMIT = 6_000       # characters of the notebook in each prompt
+MESSAGES_LIMIT = 4_000       # characters of received private messages in each prompt
 SIMULATE_STEPS_MAX = 10      # the host allows 50; slow rules make that minutes
 DEFAULT_MODEL = "claude-sonnet-5-5"
 
@@ -48,7 +49,7 @@ HOW_TO_ANSWER = """\
 # How you play
 
 The game engine asks you for one thing at a time: an action on your turn,
-a debate speech, or a vote. Answer with Scheme text in `reply`. You may
+a private message when a bill is proposed, a debate speech, or a vote. Answer with Scheme text in `reply`. You may
 also leave yourself a private note in `note`; your notebook is shown to
 you at every request, and nobody else can read it. Use it for plans,
 suspicions and promises you have made.
@@ -56,6 +57,10 @@ suspicions and promises you have made.
 Replies, by request kind:
 - choose-action: `pass`, or `(propose BILL)`, or another action the
   request lists, written `(NAME ARG ...)`.
+- message: `(to SEAT "text")` to send one private message to one seat,
+  or #f to send none. Only that seat reads the text; the public record
+  shows who wrote to whom, never what. The request lists who you may
+  write to and the length limit. Nothing makes a message binding.
 - debate: your speech as plain text, or #f to stay silent.
 - vote: `(yes "one-sentence reason")` or `(no "one-sentence reason")`.
 
@@ -73,6 +78,52 @@ state (variables, scores, or rule source in `rules`) already sees the
 bill's changes. Work out a bill's payoff with this in mind, and check it
 with simulate_bill, which runs the real steps. (A law could change this
 timing; the rules in force decide.)
+
+# The game language
+
+Rules are written in a small Scheme of the game's own, not a standard
+one. Use only what is listed here; anything else is an unbound variable.
+- Special forms: quote, quasiquote, lambda (with rest arguments), define,
+  set! (on variables only), if, begin, let, let*, letrec, named let, cond
+  (with =>), case, and, or, when, unless, and define-macro: Lisp-style,
+  non-hygienic macros, a procedure from code to code. Not available:
+  syntax-rules, do, delay, dynamic-wind, ports, eval. call/cc works, and
+  tail calls are proper.
+- Data: exact integers and rationals (no floating point; at most 4096
+  bits), booleans, symbols, strings, characters, pairs, vectors. All data
+  is immutable: there is no set-car!, vector-set! or string-set!, so build
+  new values instead.
+- Primitives (fixed): the usual list, number, character, string and
+  vector procedures (including string-upcase, string-downcase,
+  string->list, substring, number->string, list->vector), apply, call/cc,
+  error, gensym, string->datum (reads code or data from a string),
+  datum->string, display->string. There is no display or printing:
+  return a value instead.
+- The prelude, an amendable library loaded before the rules: not, map,
+  for-each, filter, remove, fold-left, fold-right, reduce, append-map,
+  any, every, find, list-index, member, assoc, delete, last, take, drop,
+  iota, sort, string-join, alist-ref, alist-set, alist-update, vector-map.
+- One namespace: the prelude and every rule share it, and the whole world
+  is rebuilt from source at every step. So a rule that reuses a name
+  replaces it everywhere: (add-rule not ...) changes every rule that
+  calls not, the engine included. A macro added with add-macro rewrites
+  the code that uses it; rules load in order, so test with simulate_bill.
+- The engine is rules too. engine-step dispatches on the state's phase
+  (start, choosing, negotiating, debating, voting), each handled by an
+  ordinary rule. The action table maps action names to rules; an action
+  is (lambda (state player args) ...) returning (new-state . outbox) and
+  must end the turn through finish-turn, as act-pass does. rule-table
+  maps rule names to procedures. Only engine-step and accept? start
+  protected; a majority can change anything else.
+- The state is an association list: turn, seats, phase, next-request,
+  prelude, rules (each (name source glossary)), variables (each (name
+  value glossary)), protected, actions, pending, debate, crises, seed,
+  game-over, winner. Read it with state-ref and var; change it with
+  state-set and set-var.
+- Limits: every step runs on a budget of fuel and memory (a loop of a
+  million iterations runs out). A crash or an exhausted budget rolls the
+  turn back as a constitutional crisis; after three in a row the host
+  restores the last rules that worked.
 
 Tools: you have at most {max_tool_calls} tool calls for each request, so
 spend them well. Every prompt lists the rules with their glossaries; read
@@ -196,6 +247,8 @@ def _show(result: dict) -> str:
 _STRING = r'"(?:[^"\\]|\\.)*"'
 _VOTE = re.compile(rf"(?:yes|no|\(\s*(?:yes|no)(?:\s+{_STRING})?\s*\))", re.S)
 _SPEECH = re.compile(rf"(?:#f|{_STRING})", re.S)
+_MESSAGE = re.compile(rf"(?:#f|\(\s*to\s+([^\s()\"]+)\s+{_STRING}\s*\))", re.S)
+_LOOSE_MESSAGE = re.compile(r"\(\s*to\s+([^\s()\"]+)\s+(.*)\)", re.S)
 
 
 def as_speech(reply: str) -> str:
@@ -205,6 +258,23 @@ def as_speech(reply: str) -> str:
     if _SPEECH.fullmatch(reply):
         return reply
     return scheme_string(reply)
+
+
+def as_message(reply: str) -> str:
+    """A message reply as the host wants it: (to SEAT "text") or #f. An
+    unquoted text, as in (to bob let's deal), is quoted."""
+    reply = reply.strip()
+    if _MESSAGE.fullmatch(reply):
+        return reply
+    loose = _LOOSE_MESSAGE.fullmatch(reply)
+    if loose and not loose.group(2).lstrip().startswith('"'):
+        return f"(to {loose.group(1)} {scheme_string(loose.group(2).strip())})"
+    return reply
+
+
+def listed_recipients(body: str) -> list[str] | None:
+    found = re.findall(r"\(to \(([^()]*)\)\)", body)
+    return found[-1].split() if found else None
 
 
 def listed_actions(body: str) -> list[str] | None:
@@ -225,6 +295,13 @@ def reply_problem(reply: str, kind: str, body: str, host: Host) -> str | None:
         return "the reply must be exactly one Scheme datum"
     if kind == "vote" and not _VOTE.fullmatch(reply):
         return 'a vote is (yes "reason") or (no "reason")'
+    if kind == "message":
+        match = _MESSAGE.fullmatch(reply)
+        if not match:
+            return 'a message is (to SEAT "text"), or #f to send none'
+        recipients = listed_recipients(body)
+        if match.group(1) and recipients and match.group(1) not in recipients:
+            return f"{match.group(1)} is not a seat you can write to: {' '.join(recipients)}"
     if kind == "debate" and not _SPEECH.fullmatch(reply):
         return 'a speech is one Scheme string, like "...", or #f for silence'
     if kind == "choose-action":
@@ -274,6 +351,26 @@ class AgentSeat(Seat):
         text = path.read_text(encoding="utf-8")
         if len(text) > NOTEBOOK_LIMIT:
             text = ";; ... earlier notes omitted\n" + text[-NOTEBOOK_LIMIT:]
+        return text
+
+    def messages_path(self) -> Path | None:
+        folder = self._folder()
+        return folder / f"{self.name}-messages.md" if folder else None
+
+    def receive_private(self, text: str, turn: int | None) -> None:
+        path = self.messages_path()
+        if path is None:
+            return
+        with path.open("a", encoding="utf-8") as f:
+            f.write(f"- turn {turn}: {text.strip()}\n")
+
+    def read_messages(self) -> str:
+        path = self.messages_path()
+        if path is None or not path.exists():
+            return "(none)"
+        text = path.read_text(encoding="utf-8")
+        if len(text) > MESSAGES_LIMIT:
+            text = ";; ... earlier messages omitted\n" + text[-MESSAGES_LIMIT:]
         return text
 
     def write_note(self, note: str) -> None:
@@ -387,6 +484,7 @@ class AgentSeat(Seat):
         return "\n\n".join([
             f"You are {self.name}.",
             "## Your notebook (private)\n" + self.read_notebook(),
+            "## Private messages to you (only you can see these)\n" + self.read_messages(),
             "## The public record so far\n" + record_digest(host.directory),
             "## Variables now (including scores)\n" + clip(scores, 3000),
             "## The rules now (name: glossary; read the source with read_rules)\n"
@@ -441,6 +539,8 @@ class AgentSeat(Seat):
             answer, problem = self._read_answer(response)
             if answer is not None and request["kind"] == "debate":
                 answer.reply = as_speech(answer.reply)
+            if answer is not None and request["kind"] == "message":
+                answer.reply = as_message(answer.reply)
             if answer is not None:
                 problem = reply_problem(answer.reply, request["kind"], request.get("body", ""), host)
             self.log("reply", attempt=attempt, text=response.text, problem=problem,

@@ -1003,8 +1003,8 @@
        (prim 'string>=? 1 #f (string-compare string>=?))
        (prim 'string->list 1 1 (p1 game-string->list))
        (prim 'list->string 1 1 (p1 game-list->string))
-       (prim 'string-upcase 1 1 (game-string-map-case string-upcase))
-       (prim 'string-downcase 1 1 (game-string-map-case string-downcase))
+       (prim 'string-upcase 1 1 (p1 (game-string-map-case string-upcase)))
+       (prim 'string-downcase 1 1 (p1 (game-string-map-case string-downcase)))
 
        ;; vectors (immutable)
        (prim 'vector 0 #f (lambda (a) (game-list->vector a)))

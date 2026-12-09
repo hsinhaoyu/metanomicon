@@ -4,19 +4,23 @@ A self-modifying game (after Suber's Nomic) in which every rule, including the
 engine, is a Scheme program players can amend. The full design is in
 `Metanomicon Design Document.md`; read it before changing anything.
 
-## Status (Dec 9, 2026)
+## Status (Dec 10, 2026)
 
 - **Phase 1, the language: done.** A Scheme interpreter written in Scheme with
-  fuel and memory limits; 83 tests.
+  fuel and memory limits; 84 tests.
 - **Phase 2, the game for humans: done.** Engine rules, host, JSON Lines
-  protocol, Python terminal client; 30 game tests and 3 client end-to-end tests.
-- **Phase 3, AI players: started.** `agent:CHARACTER` seats built on Microsoft
-  Agent Framework (`agent-framework-core` and `agent-framework-anthropic`,
-  pinned; never the `agent-framework` meta-package, which pulls in MCP, DevUI
-  and ~20 integrations). Tested only with a fake model client so far.
-- **Next:** milestone 4, Ada (`agent:lawyer`) against two scripted seats on
-  the real Anthropic API, about 20 turns, Claude Sonnet 5.5. Then all three
-  agents, then the Foundry client factory and a seat configuration file.
+  protocol, Python terminal client; 43 game tests, 13 client tests.
+- **Phase 3, AI players: in progress.** `agent:CHARACTER` seats built on
+  Microsoft Agent Framework (`agent-framework-core` and
+  `agent-framework-anthropic`, pinned; never the `agent-framework`
+  meta-package, which pulls in MCP, DevUI and ~20 integrations). Two live
+  three-agent games played on Claude Sonnet 5.5 (`games/ai-game1`, 10 turns;
+  `games/ai-game2`, Ada won on turn 25).
+- **Added Dec 10 for the next run:** private messages between seats (an
+  engine phase after each proposal), a fourth character `player` who only
+  wants to win. The user kept the standard constitution.
+- **Next:** a four-seat game (`dee=agent:player`) with `--tool-calls 4`.
+  Then the Foundry client factory and a seat configuration file.
 - First commit made Dec 10, 2026, on main. Commit only when the user asks.
 
 ## Layout
@@ -39,7 +43,7 @@ bin/repl.scm       a REPL for the game language
 tests/             kernel-test.scm, game-test.scm (Scheme)
 client/            Python client (uv): host.py, seats.py, table.py, cli.py,
                    agents.py (AI seats: tools, notebook, record digest, checks); tests/
-characters/        preamble.md and one prompt per character (lawyer, steward, trickster)
+characters/        preamble.md and one prompt per character (lawyer, steward, trickster, player)
 games/             saved games (gitignored)
 ```
 
@@ -53,12 +57,15 @@ make client-setup    create the client's Python environment (uv sync)
 cd client && ./metanomicon new ../games/NAME --seat ada=human --seat bob=human --seat cy=supporter
 cd client && ./metanomicon resume ../games/NAME --seat ...
 cd client && ./metanomicon new /tmp/g1 --seat ada=agent:lawyer --seat bob=supporter --seat cy=passer --max-turns 20
+cd client && ./metanomicon new ../games/NAME --seat ada=agent:lawyer --seat bob=agent:steward --seat cy=agent:trickster --seat dee=agent:player --tool-calls 4 --max-turns 60
 ```
 
 Seat kinds: `human`, `passer` (passes, votes no), `supporter` (passes, votes yes),
 `agent:CHARACTER` (needs `ANTHROPIC_API_KEY` in the environment or in `.env` at
 the root, which is gitignored; options `--model`, `--tool-calls`, `--time-limit`).
-An agent's notebook and log go to `agents/` in the game folder.
+An agent's notebook, received messages and log go to `agents/` in the game
+folder. Private notifications (messages between seats) go to `private/SEAT.scm`,
+never to `record.scm`, which every agent reads.
 
 ## Decisions the user made
 

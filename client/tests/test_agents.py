@@ -23,8 +23,10 @@ from agent_framework import (
 
 from metanomicon import AgentConfig, AgentSeat, Host, ScriptedSeat, play
 from metanomicon.agents import (
+    as_message,
     as_speech,
     listed_actions,
+    listed_recipients,
     record_digest,
     reply_problem,
     rules_index,
@@ -95,6 +97,7 @@ def test_agent_proposes_after_using_tools(game: Host) -> None:
         ("read_state", {}),
         ("simulate_bill", {"bill": GOLD_BILL, "answers": "((* vote yes))", "steps": 3}),
         {"reply": f"(propose {GOLD_BILL})", "note": "Proposed gold; bob seemed keen."},
+        {"reply": "(to bob Vote yes and I owe you one.)", "note": ""},  # text is quoted
         {"reply": "Gold makes the game richer.", "note": ""},   # plain text is quoted
         {"reply": '(yes "It is my bill.")', "note": ""},
     ]
@@ -109,6 +112,13 @@ def test_agent_proposes_after_using_tools(game: Host) -> None:
     assert result["scores"] == "((ada . 4) (bob . 0) (cy . 0))"
     assert "The bill passes." in lines
     assert "ada: Gold makes the game richer." in lines
+
+    # The private message reached bob alone; the public record shows only who wrote to whom.
+    assert "ada sends a private message to bob." in lines
+    assert "(private, to bob) Private message from ada: Vote yes and I owe you one." in lines
+    assert "I owe you one" in (game.directory / "private" / "bob.scm").read_text()
+    record = (game.directory / "record.scm").read_text()
+    assert "(message ada bob)" in record and "owe you one" not in record
 
     # The first request's prompt carries the character, the record and the request.
     first = texts(seen[0])
@@ -130,7 +140,7 @@ def test_agent_proposes_after_using_tools(game: Host) -> None:
 
     log = [json.loads(line) for line in (folder / "log.jsonl").read_text().splitlines()]
     events = [entry["event"] for entry in log]
-    assert events.count("tool") == 3 and events.count("prompt") == 3 and events.count("reply") == 3
+    assert events.count("tool") == 3 and events.count("prompt") == 4 and events.count("reply") == 4
 
 
 def test_unusable_reply_gets_one_retry(game: Host) -> None:
@@ -189,6 +199,26 @@ def test_reply_checks(game: Host) -> None:
     assert reply_problem("#f", "debate", "", game) is None
     assert reply_problem("fine", "debate", "", game) is not None
     assert listed_actions(body) == ["propose", "pass"]
+    message_body = f"((bill {GOLD_BILL}) (proposer ada) (debate ()) (to (bob cy)) (limit 500))"
+    assert listed_recipients(message_body) == ["bob", "cy"]
+    assert reply_problem('(to bob "Deal?")', "message", message_body, game) is None
+    assert reply_problem("#f", "message", message_body, game) is None
+    assert "not a seat you can write to" in reply_problem('(to ada "Me.")', "message",
+                                                         message_body, game)
+    assert reply_problem("Deal?", "message", message_body, game) is not None
+
+
+def test_private_messages_reach_the_prompt(game: Host) -> None:
+    assert as_message("(to bob let's deal)") == '(to bob "let\'s deal")'
+    assert as_message('(to bob "Quoted.")') == '(to bob "Quoted.")'
+    assert as_message("#f") == "#f"
+    seat = AgentSeat("cy", AgentConfig(character="trickster"))
+    seat.host = game
+    assert "(none)" in seat.prompt({"kind": "vote", "turn": 1, "body": ""}, game)
+    seat.receive_private("Private message from ada: Vote yes.", 3)
+    prompt = seat.prompt({"kind": "vote", "turn": 3, "body": ""}, game)
+    assert "## Private messages to you" in prompt
+    assert "- turn 3: Private message from ada: Vote yes." in prompt
 
 
 def test_unknown_character() -> None:
@@ -224,6 +254,6 @@ def test_speeches_and_rules_index(game: Host) -> None:
     assert as_speech("#f") == "#f"
     assert as_speech('"Fair" is a word.') == '"\\"Fair\\" is a word."'
     index = rules_index(game).splitlines()
-    assert len(index) == 35
+    assert len(index) == 40
     assert 'parse-vote: Reads a vote: yes, no, (yes "reason") or (no "reason").' in index[
         [line.split(":")[0] for line in index].index("parse-vote")]
