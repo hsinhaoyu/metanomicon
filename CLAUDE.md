@@ -9,7 +9,7 @@ engine, is a Scheme program players can amend. The full design is in
 - **Phase 1, the language: done.** A Scheme interpreter written in Scheme with
   fuel and memory limits; 84 tests.
 - **Phase 2, the game for humans: done.** Engine rules, host, JSON Lines
-  protocol, Python terminal client; 43 game tests, 13 client tests.
+  protocol, Python terminal client; 43 game tests, 19 client tests.
 - **Phase 3, AI players: in progress.** `agent:CHARACTER` seats built on
   Microsoft Agent Framework (`agent-framework-core` and
   `agent-framework-anthropic`, pinned; never the `agent-framework`
@@ -19,6 +19,10 @@ engine, is a Scheme program players can amend. The full design is in
 - **Added Dec 10 for the next run:** private messages between seats (an
   engine phase after each proposal), a fourth character `player` who only
   wants to win. The user kept the standard constitution.
+- **Prose Nomic (Dec 10):** a control experiment, ordinary Nomic with rules
+  in English, run by a Clerk model (Opus 5.5) instead of the Scheme engine.
+  `client/src/metanomicon/prose/`, `game/prose/`. Tested with a fake model
+  and a two-turn demo with the real Clerk; no AI-player game yet.
 - **Next:** a four-seat game (`dee=agent:player`) with `--tool-calls 4`.
   Then the Foundry client factory and a seat configuration file.
 - First commit made Dec 10, 2026, on main. Commit only when the user asks.
@@ -42,7 +46,9 @@ bin/host.scm       the host: JSON Lines on stdin/stdout, saves games, resumes
 bin/repl.scm       a REPL for the game language
 tests/             kernel-test.scm, game-test.scm (Scheme)
 client/            Python client (uv): host.py, seats.py, table.py, cli.py,
-                   agents.py (AI seats: tools, notebook, record digest, checks); tests/
+                   agents.py (AI seats: tools, notebook, record digest, checks);
+                   prose/ (prose Nomic: game state, Clerk, seats, loop); tests/
+game/prose/        prose Nomic: initial-rules.md, clerk.md (the Clerk's prompt), preamble.md
 characters/        preamble.md and one prompt per character (lawyer, steward, trickster, player)
 games/             saved games (gitignored)
 ```
@@ -58,6 +64,7 @@ cd client && ./metanomicon new ../games/NAME --seat ada=human --seat bob=human -
 cd client && ./metanomicon resume ../games/NAME --seat ...
 cd client && ./metanomicon new /tmp/g1 --seat ada=agent:lawyer --seat bob=supporter --seat cy=passer --max-turns 20
 cd client && ./metanomicon new ../games/NAME --seat ada=agent:lawyer --seat bob=agent:steward --seat cy=agent:trickster --seat dee=agent:player --tool-calls 4 --max-turns 60
+cd client && ./metanomicon prose new ../games/NAME --seat ada=agent:lawyer --seat bob=agent:steward --seat cy=agent:trickster --seat dee=agent:player --tool-calls 4 --max-turns 60
 ```
 
 Seat kinds: `human`, `passer` (passes, votes no), `supporter` (passes, votes yes),
@@ -109,6 +116,12 @@ never to `record.scm`, which every agent reads.
   Scheme checked by the game's reader, with one retry. Agent tools use the
   host's `brief` views (no prelude or rule source). Tools are `async` so they
   run on the event loop thread: the host is not thread-safe.
+- **Opus refuses "your working".** Asking Claude Opus 5.5 to return its
+  reasoning in an output field is refused as reasoning extraction (zero
+  output tokens, stop reason `refusal`). The Clerk's log field is `basis`.
+- **Structured outputs need strict objects:** every pydantic model sent as a
+  response format needs `model_config = ConfigDict(extra="forbid")`, or the
+  API rejects nested objects.
 - **Imports:** `caddr` and friends need `(scheme cxr)`; `filter` and `any` in
   host code need `(srfi 1)`.
 - **Run pytest as `uv run python -m pytest`.** Plain `uv run pytest` can pick up

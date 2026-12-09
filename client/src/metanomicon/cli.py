@@ -2,6 +2,8 @@
 
   metanomicon new DIR --seat ada=agent:lawyer --seat bob=human --seat cy=passer
   metanomicon resume DIR --seat ada=agent:lawyer ...
+  metanomicon prose new DIR --seat ada=agent:lawyer ...   (Nomic in English, run by a Clerk model)
+  metanomicon prose resume DIR --seat ...
 
 Seat kinds: human (at this terminal), passer (always passes, stays silent,
 votes no), supporter (always passes, votes yes), agent:CHARACTER (an AI
@@ -14,11 +16,15 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from typing import TYPE_CHECKING
 
 from .agents import DEFAULT_MODEL, AgentConfig, AgentSeat
 from .host import Host, project_home
 from .seats import HumanSeat, ScriptedSeat, Seat
 from .table import play
+
+if TYPE_CHECKING:
+    from .prose import ProseSeat
 
 
 def make_seat(name: str, kind: str, args: argparse.Namespace | None = None) -> Seat:
@@ -65,9 +71,69 @@ def add_agent_options(parser: argparse.ArgumentParser) -> None:
                         help="seconds an agent may spend on one request")
 
 
+def make_prose_seat(name: str, kind: str, args: argparse.Namespace) -> "ProseSeat":
+    from .prose import HumanProseSeat, ProseAgentSeat, ScriptedProseSeat
+
+    if kind.startswith("agent:"):
+        config = AgentConfig(character=kind.split(":", 1)[1], model=args.model,
+                             max_tool_calls=args.tool_calls, time_limit=args.time_limit)
+        try:
+            return ProseAgentSeat(name, config)
+        except ValueError as e:
+            raise SystemExit(str(e))
+    if kind == "human":
+        return HumanProseSeat(name)
+    if kind == "passer":
+        return ScriptedProseSeat(name)
+    if kind == "supporter":
+        return ScriptedProseSeat(name, {"vote": lambda request: "for"})
+    raise SystemExit(f"unknown seat kind {kind!r} (human, passer, supporter, agent:CHARACTER)")
+
+
+def prose_main(args: argparse.Namespace) -> None:
+    from .prose import Clerk, ClerkConfig, ProseGame, play as play_prose
+
+    seats = {}
+    for spec in args.seat:
+        name, _, kind = spec.partition("=")
+        seats[name] = make_prose_seat(name, kind or "human", args)
+    if len(seats) < 2:
+        raise SystemExit("a game needs at least two seats")
+    if not anthropic_key_available():
+        raise SystemExit("the Clerk needs ANTHROPIC_API_KEY, in the environment or in "
+                         f"{project_home() / '.env'}")
+    if args.prose_command == "new":
+        game = ProseGame.new(args.directory, list(seats), max_turns=args.max_turns)
+    else:
+        game = ProseGame.load(args.directory)
+        if list(seats) != game.state["seats"]:
+            raise SystemExit(f"this game's seats are {', '.join(game.state['seats'])}")
+    clerk = Clerk(ClerkConfig(model=args.clerk_model))
+    try:
+        result = play_prose(game, clerk, seats)
+    except KeyboardInterrupt:
+        print("\nStopped. Resume with: metanomicon prose resume", args.directory, file=sys.stderr)
+        result = None
+    if result is None:
+        print("The game is saved and can be resumed.", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="metanomicon", description="Play Metanomicon.")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    prose = sub.add_parser("prose", help="Nomic with rules in English, run by a Clerk model")
+    prose_sub = prose.add_subparsers(dest="prose_command", required=True)
+    for command in ("new", "resume"):
+        p = prose_sub.add_parser(command, help=f"{command} a prose Nomic game")
+        p.add_argument("directory")
+        p.add_argument("--seat", action="append", required=True,
+                       help="NAME=KIND, in seat order; KIND is human, passer, supporter "
+                            "or agent:CHARACTER")
+        if command == "new":
+            p.add_argument("--max-turns", type=int)
+        p.add_argument("--clerk-model", default="claude-opus-5-5", help="model for the Clerk")
+        add_agent_options(p)
 
     new = sub.add_parser("new", help="start a new game")
     new.add_argument("directory")
@@ -86,6 +152,9 @@ def main(argv: list[str] | None = None) -> None:
     add_agent_options(resume)
 
     args = parser.parse_args(argv)
+    if args.command == "prose":
+        prose_main(args)
+        return
     seats = parse_seats(args.seat, args)
     if any(isinstance(s, AgentSeat) for s in seats.values()) and not anthropic_key_available():
         raise SystemExit("agent seats need ANTHROPIC_API_KEY, in the environment or in "

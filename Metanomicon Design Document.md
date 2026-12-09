@@ -508,6 +508,40 @@ Private goal: win outright, as soon as you can.
 
 The characters are stored as files under `characters/`, so new characters can be added and seats can be recast without code changes.
 
+## Prose Nomic: the control experiment (added Dec 10, 2026)
+
+To learn what executable law buys, the client can also run ordinary
+Nomic, with rules in English: `metanomicon prose new DIR --seat ...`.
+The seats, characters and private messages are the same as in
+Metanomicon; what differs is who runs the rules.
+
+- **Rules.** `game/prose/initial-rules.md`, written for this project in
+  the structure of Suber's Nomic: immutable rules from 101, mutable from
+  201, transmutation by unanimity. The turn, scoring (1 a turn, 3 more
+  for an adopted proposal), win at 20, timing (changes take effect next
+  turn) and the rule that a change must change something all match
+  Metanomicon's starting engine. Disputes go to a player-judge, the seat
+  after the current player, overruled by a majority of the others.
+- **The Clerk.** A model (Claude Opus 5.5 by default, `--clerk-model`)
+  plays the part of the engine. Each step it reads the rules in effect,
+  the state, the record and the latest replies, and returns a structured
+  step: record entries, requests, score totals, rule changes, ledger
+  values, phase, turn end, game end. The Python loop checks the step is
+  well formed (one retry), carries it out, asks the seats, and saves.
+  The Clerk never sees private messages, only who wrote to whom.
+- **Players.** `ProseAgentSeat`: the same fresh-context design, notebook
+  and messages as Metanomicon's agent seats, with the character prompts
+  unchanged and a prose preamble (`game/prose/preamble.md`). Replies are
+  plain English; any reply may carry a dispute. The one tool reads the
+  record of an earlier turn. There is nothing to simulate.
+- **Files.** `state.json`, `steps/NNNNNN.json`, `record.md`,
+  `private/SEAT.md`, `clerk/log.jsonl`, `agents/`.
+- **Safety valves.** A turn that runs 40 steps is ended by the program;
+  three failed Clerk steps in a row stop the game, which can be resumed.
+- **Found while building.** Claude Opus 5.5 refuses (as reasoning
+  extraction) a structured output that asks for "your working"; the
+  step's log field is therefore `basis`, the rules a step applies.
+
 ## Open questions
 
 - **Can laws see inspection?** Simulation runs in the host, outside the game, so laws cannot detect who inspected a bill. Allowing it would enable laws that punish inspection, at the cost of a less fixed host.
