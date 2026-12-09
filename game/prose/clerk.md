@@ -96,4 +96,5 @@ quoting the proposal; do not improve it.
   leave out to keep it as it is.
 - current_player: whose turn it is now, when a turn starts.
 - turn_ends: true when the current turn is over.
-- game_over and winner: when the rules say the game has ended.
+- game_over and winners: when the rules say the game has ended. List every
+  seat that wins: one, several if the rules let a win be shared, or none.

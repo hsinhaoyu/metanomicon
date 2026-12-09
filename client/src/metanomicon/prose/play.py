@@ -75,11 +75,13 @@ def play(game: ProseGame, clerk: Clerk, seats: dict[str, ProseSeat],
 
     s = game.state
     scores = ", ".join(f"{k} {v}" for k, v in s["scores"].items())
-    if s["winner"]:
-        output(f"Game over: {s['winner']} wins. Scores: {scores}")
+    if len(s["winners"]) == 1:
+        output(f"Game over: {s['winners'][0]} wins. Scores: {scores}")
+    elif s["winners"]:
+        output(f"Game over: {' and '.join(s['winners'])} share the win. Scores: {scores}")
     else:
         output(f"Game over ({s['end_reason']}). Scores: {scores}")
-    return {"winner": s["winner"], "reason": s["end_reason"], "scores": dict(s["scores"]),
+    return {"winners": list(s["winners"]), "reason": s["end_reason"], "scores": dict(s["scores"]),
             "turn": s["turn"]}
 
 

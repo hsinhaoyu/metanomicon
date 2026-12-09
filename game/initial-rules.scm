@@ -16,7 +16,7 @@
 ;;;   inbox:  (reply id seat value)
 
 (variable scores (per-seat 0) "Points per player.")
-(variable message-length 500 "The longest private message, in characters; longer ones are cut.")
+(variable message-length 500 "The longest private message, in characters; longer ones are cut. 0 means no private messages: the debate follows the proposal directly.")
 
 (protect engine-step accept?)
 
@@ -188,13 +188,15 @@
             (list (list 'to (filter (lambda (s) (not (eq? s seat))) (state-ref state 'seats)))
                   (list 'limit (var state 'message-length))))))
 
-(rule request-messages "Asks every seat at once for one private message about the bill on the table; the debate follows in the given order."
+(rule request-messages "Asks every seat at once for one private message about the bill on the table; the debate follows in the given order. With message-length 0 there are no messages and the debate starts at once."
   (lambda (state order out)
-    (let loop ((seats (state-ref state 'seats)) (state state) (out out))
-      (if (null? seats)
-          (cons (state-set state 'phase (list 'negotiating order)) out)
-          (let ((asked (ask state (car seats) 'message (message-payload state (car seats)))))
-            (loop (cdr seats) (car asked) (append out (list (cdr asked)))))))))
+    (if (<= (var state 'message-length) 0)
+        (request-speech state order out)
+        (let loop ((seats (state-ref state 'seats)) (state state) (out out))
+          (if (null? seats)
+              (cons (state-set state 'phase (list 'negotiating order)) out)
+              (let ((asked (ask state (car seats) 'message (message-payload state (car seats)))))
+                (loop (cdr seats) (car asked) (append out (list (cdr asked))))))))))
 
 (rule parse-message "Reads a private message: (to SEAT \"text\"), to another seat. Returns (seat . text), cut to message-length, or #f for silence or anything else."
   (lambda (state sender reply)

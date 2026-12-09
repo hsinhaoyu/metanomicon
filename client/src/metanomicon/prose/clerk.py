@@ -68,7 +68,8 @@ class ClerkStep(BaseModel):
     current_player: str | None = Field(default=None, description="Whose turn it is, when a turn starts.")
     turn_ends: bool = Field(default=False, description="The current turn is over.")
     game_over: bool = Field(default=False, description="The rules say the game has ended.")
-    winner: str | None = Field(default=None, description="The winner, if the game ended with one.")
+    winners: list[str] = Field(default_factory=list,
+                               description="When the game ends: every seat that wins (several if the rules let a win be shared; none if nobody wins).")
 
 
 @dataclass

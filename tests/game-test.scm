@@ -387,6 +387,28 @@
   (check "no valid messages, none sent"
          (null? (filter (lambda (r) (eq? (car r) 'message)) (records events)))
          (records events)))
+;;; With message-length 0 (the host's --message-length 0) nobody is asked
+;;; for a message and the debate follows the proposal directly.
+(let* ((entries (map (lambda (e)
+                       (if (and (eq? (car e) 'variable) (eq? (cadr e) 'message-length))
+                           (list 'variable 'message-length 0 (cadddr e))
+                           e))
+                     rules-entries))
+       (d (make-driver (initial-state '(ada bob cy) 48151623 (prelude-source) entries)))
+       (base (proposer-script 'ada gold-bill all-yes))
+       (asked-for-messages 0)
+       (events (play d (lambda (state seat kind payload)
+                         (if (eq? kind 'message)
+                             (begin (set! asked-for-messages (+ asked-for-messages 1))
+                                    '(to bob "Should never be sent."))
+                             (base state seat kind payload)))
+                     1))
+       (recs (records events)))
+  (check "no messages are asked for when message-length is 0" (= asked-for-messages 0))
+  (check "the debate follows the proposal"
+         (equal? (map cadr (filter (lambda (r) (eq? (car r) 'speech)) recs)) '(bob cy ada))
+         recs)
+  (check "the bill passes without a message phase" (assq 'gold (sref (driver-state d) 'variables))))
 
 (newline)
 (display passed) (display " passed, ")

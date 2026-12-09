@@ -66,7 +66,7 @@ def test_a_turn_run_by_the_clerk(tmp_path: Path) -> None:
     }
     lines: list[str] = []
     result = play(game, clerk_with(one_turn_steps(), seen), seats, output=lines.append)
-    assert result == {"winner": None, "reason": "turn limit", "scores": {"ada": 4, "bob": 0, "cy": 0},
+    assert result == {"winners": [], "reason": "turn limit", "scores": {"ada": 4, "bob": 0, "cy": 0},
                       "turn": 2}
 
     rules = {r["number"]: r for r in game.state["rules"]}
@@ -138,3 +138,21 @@ def test_agent_seat_answers_a_message(tmp_path: Path) -> None:
     assert "The game begins." in texts(seen[1])                       # the tool's result
     assert "could not be used" in texts(seen[2])
     assert "Courting bob." in (game.directory / "agents" / "ada-notebook.md").read_text()
+
+
+def test_a_shared_win(tmp_path: Path) -> None:
+    game = ProseGame.new(tmp_path / "game", ["ada", "bob", "cy"])
+    steps = [{"basis": "rule 210(a)", "phase": "over", "record": ["ada and bob share the win."],
+              "scores": [{"seat": "ada", "points": 4}, {"seat": "bob", "points": 4}],
+              "game_over": True, "winners": ["ada", "bob"]}]
+    lines: list[str] = []
+    result = play(game, clerk_with(steps, []), {s: ScriptedProseSeat(s) for s in ("ada", "bob", "cy")},
+                  output=lines.append)
+    assert result is not None and result["winners"] == ["ada", "bob"] and result["reason"] == "won"
+    assert lines[-1].startswith("Game over: ada and bob share the win.")
+
+
+def test_players_are_told_there_is_nothing_to_test() -> None:
+    from metanomicon.prose.seats import load_prose_instructions
+    text = load_prose_instructions(AgentConfig(character="steward"))
+    assert "never claim to have tested or run one" in text

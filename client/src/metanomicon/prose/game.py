@@ -81,7 +81,7 @@ class ProseGame:
             "pending": "",
             "outstanding": [],
             "game_over": False,
-            "winner": None,
+            "winners": [],
             "end_reason": None,
         }
         game = cls(directory, state)
@@ -96,6 +96,9 @@ class ProseGame:
         if not path.exists():
             raise SystemExit(f"no prose game in {directory}")
         state = json.loads(path.read_text(encoding="utf-8"))
+        if "winner" in state:  # games saved before shared wins
+            winner = state.pop("winner")
+            state.setdefault("winners", [winner] if winner else [])
         steps = sorted((directory / "steps").glob("*.json"))
         game = cls(directory, state, step_number=int(steps[-1].stem) if steps else 0)
         game._record_turn = state["turn"]
@@ -190,8 +193,9 @@ class ProseGame:
                 found.append(f"transmute of rule {c.number} without the result (mutable true or false)")
         if step.current_player is not None and step.current_player not in seats:
             found.append(f"current player {step.current_player!r} is not a seat")
-        if step.game_over and step.winner is not None and step.winner not in seats:
-            found.append(f"winner {step.winner!r} is not a seat")
+        for w in step.winners if step.game_over else []:
+            if w not in seats:
+                found.append(f"winner {w!r} is not a seat")
         return found
 
     def apply(self, step: Any) -> list[str]:
@@ -235,8 +239,8 @@ class ProseGame:
             s["current_player"] = step.current_player
         if step.game_over:
             s["game_over"] = True
-            s["winner"] = step.winner if step.winner in s["seats"] else None
-            s["end_reason"] = "won" if s["winner"] else "ended"
+            s["winners"] = [w for w in dict.fromkeys(step.winners) if w in s["seats"]]
+            s["end_reason"] = "won" if s["winners"] else "ended"
         elif step.turn_ends:
             self.end_turn()
         return skipped

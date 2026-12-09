@@ -9,7 +9,7 @@ engine, is a Scheme program players can amend. The full design is in
 - **Phase 1, the language: done.** A Scheme interpreter written in Scheme with
   fuel and memory limits; 84 tests.
 - **Phase 2, the game for humans: done.** Engine rules, host, JSON Lines
-  protocol, Python terminal client; 43 game tests, 19 client tests.
+  protocol, Python terminal client; 46 game tests, 22 client tests.
 - **Phase 3, AI players: in progress.** `agent:CHARACTER` seats built on
   Microsoft Agent Framework (`agent-framework-core` and
   `agent-framework-anthropic`, pinned; never the `agent-framework`
@@ -22,8 +22,14 @@ engine, is a Scheme program players can amend. The full design is in
 - **Prose Nomic (Dec 10):** a control experiment, ordinary Nomic with rules
   in English, run by a Clerk model (Opus 5.5) instead of the Scheme engine.
   `client/src/metanomicon/prose/`, `game/prose/`. Tested with a fake model
-  and a two-turn demo with the real Clerk; no AI-player game yet.
-- **Next:** a four-seat game (`dee=agent:player`) with `--tool-calls 4`.
+  a two-turn demo with the real Clerk, and one four-turn AI game
+  (`games/prose1`: Bob and Cy shared the win, about $4.20).
+- **ai-game3 (Dec 10):** four seats, no messages, stopped after turn 10
+  (resumable): one bill of ten passed, scores 5/5/4/5. The agents were
+  too predictable, so the characters were rewritten (goal and temperament
+  only, no favourite moves, open private goals) and seats can now name
+  their own model (`agent:lawyer@claude-opus-5-5`).
+- **Was next:** a four-seat game (`dee=agent:player`) with `--tool-calls 4`.
   Then the Foundry client factory and a seat configuration file.
 - First commit made Dec 10, 2026, on main. Commit only when the user asks.
 
@@ -67,8 +73,10 @@ cd client && ./metanomicon new ../games/NAME --seat ada=agent:lawyer --seat bob=
 cd client && ./metanomicon prose new ../games/NAME --seat ada=agent:lawyer --seat bob=agent:steward --seat cy=agent:trickster --seat dee=agent:player --tool-calls 4 --max-turns 60
 ```
 
+`new --no-messages` starts a game with `message-length` 0: no private messages,
+the debate follows the proposal directly.
 Seat kinds: `human`, `passer` (passes, votes no), `supporter` (passes, votes yes),
-`agent:CHARACTER` (needs `ANTHROPIC_API_KEY` in the environment or in `.env` at
+`agent:CHARACTER[@MODEL]` (needs `ANTHROPIC_API_KEY` in the environment or in `.env` at
 the root, which is gitignored; options `--model`, `--tool-calls`, `--time-limit`).
 An agent's notebook, received messages and log go to `agents/` in the game
 folder. Private notifications (messages between seats) go to `private/SEAT.scm`,

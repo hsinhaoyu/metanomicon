@@ -9,6 +9,8 @@ Seat kinds: human (at this terminal), passer (always passes, stays silent,
 votes no), supporter (always passes, votes yes), agent:CHARACTER (an AI
 player with a character from characters/, on the Anthropic API; needs
 ANTHROPIC_API_KEY in the environment or in .env at the project root).
+agent:CHARACTER@MODEL gives one seat its own model, e.g.
+agent:lawyer@claude-opus-5-5; other agent seats use --model.
 """
 
 from __future__ import annotations
@@ -27,10 +29,19 @@ if TYPE_CHECKING:
     from .prose import ProseSeat
 
 
+def agent_spec(kind: str, args: argparse.Namespace | None) -> tuple[str, str]:
+    """agent:CHARACTER or agent:CHARACTER@MODEL, as (character, model).
+    Without @MODEL the seat uses --model."""
+    character, _, model = kind.split(":", 1)[1].partition("@")
+    if not character:
+        raise SystemExit(f"no character in seat kind {kind!r}")
+    return character, model or getattr(args, "model", None) or DEFAULT_MODEL
+
+
 def make_seat(name: str, kind: str, args: argparse.Namespace | None = None) -> Seat:
     if kind.startswith("agent:"):
-        config = AgentConfig(character=kind.split(":", 1)[1],
-                             model=getattr(args, "model", None) or DEFAULT_MODEL)
+        character, model = agent_spec(kind, args)
+        config = AgentConfig(character=character, model=model)
         if args is not None:
             config.max_tool_calls = args.tool_calls
             config.time_limit = args.time_limit
@@ -44,7 +55,7 @@ def make_seat(name: str, kind: str, args: argparse.Namespace | None = None) -> S
         return ScriptedSeat(name)
     if kind == "supporter":
         return ScriptedSeat(name, {"vote": lambda request: "yes"})
-    raise SystemExit(f"unknown seat kind {kind!r} (human, passer, supporter, agent:CHARACTER)")
+    raise SystemExit(f"unknown seat kind {kind!r} (human, passer, supporter, agent:CHARACTER[@MODEL])")
 
 
 def parse_seats(specs: list[str], args: argparse.Namespace | None = None) -> dict[str, Seat]:
@@ -75,7 +86,8 @@ def make_prose_seat(name: str, kind: str, args: argparse.Namespace) -> "ProseSea
     from .prose import HumanProseSeat, ProseAgentSeat, ScriptedProseSeat
 
     if kind.startswith("agent:"):
-        config = AgentConfig(character=kind.split(":", 1)[1], model=args.model,
+        character, model = agent_spec(kind, args)
+        config = AgentConfig(character=character, model=model,
                              max_tool_calls=args.tool_calls, time_limit=args.time_limit)
         try:
             return ProseAgentSeat(name, config)
@@ -87,7 +99,7 @@ def make_prose_seat(name: str, kind: str, args: argparse.Namespace) -> "ProseSea
         return ScriptedProseSeat(name)
     if kind == "supporter":
         return ScriptedProseSeat(name, {"vote": lambda request: "for"})
-    raise SystemExit(f"unknown seat kind {kind!r} (human, passer, supporter, agent:CHARACTER)")
+    raise SystemExit(f"unknown seat kind {kind!r} (human, passer, supporter, agent:CHARACTER[@MODEL])")
 
 
 def prose_main(args: argparse.Namespace) -> None:
@@ -129,7 +141,7 @@ def main(argv: list[str] | None = None) -> None:
         p.add_argument("directory")
         p.add_argument("--seat", action="append", required=True,
                        help="NAME=KIND, in seat order; KIND is human, passer, supporter "
-                            "or agent:CHARACTER")
+                            "or agent:CHARACTER[@MODEL]")
         if command == "new":
             p.add_argument("--max-turns", type=int)
         p.add_argument("--clerk-model", default="claude-opus-5-5", help="model for the Clerk")
@@ -139,9 +151,11 @@ def main(argv: list[str] | None = None) -> None:
     new.add_argument("directory")
     new.add_argument("--seat", action="append", required=True,
                      help="NAME=KIND, in seat order; KIND is human, passer, supporter "
-                          "or agent:CHARACTER")
+                          "or agent:CHARACTER[@MODEL]")
     new.add_argument("--seed", type=int)
     new.add_argument("--max-turns", type=int)
+    new.add_argument("--no-messages", action="store_true",
+                     help="no private messages: starts the game with message-length 0")
     new.add_argument("--show-records", action="store_true")
     add_agent_options(new)
 
@@ -164,7 +178,8 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.command == "new":
         host = Host.new_game(args.directory, list(seats), seed=args.seed,
-                             max_turns=args.max_turns)
+                             max_turns=args.max_turns,
+                             message_length=0 if args.no_messages else None)
     else:
         host = Host.resume_game(args.directory)
     try:

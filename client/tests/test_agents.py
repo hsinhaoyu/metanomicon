@@ -257,3 +257,11 @@ def test_speeches_and_rules_index(game: Host) -> None:
     assert len(index) == 40
     assert 'parse-vote: Reads a vote: yes, no, (yes "reason") or (no "reason").' in index[
         [line.split(":")[0] for line in index].index("parse-vote")]
+
+
+def test_a_seat_can_name_its_own_model() -> None:
+    import argparse
+    from metanomicon.cli import agent_spec
+    args = argparse.Namespace(model="claude-sonnet-5-5")
+    assert agent_spec("agent:lawyer@claude-opus-5-5", args) == ("lawyer", "claude-opus-5-5")
+    assert agent_spec("agent:steward", args) == ("steward", "claude-sonnet-5-5")

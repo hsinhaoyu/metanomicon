@@ -1,7 +1,7 @@
 ;; The Metanomicon host: the fixed level that runs a game.
 ;;
 ;; Usage:
-;;   chibi-scheme -I src bin/host.scm new DIR SEAT... [--seed N] [--max-turns N]
+;;   chibi-scheme -I src bin/host.scm new DIR SEAT... [--seed N] [--max-turns N] [--message-length N]
 ;;                                                   [--fuel N] [--memory N]
 ;;   chibi-scheme -I src bin/host.scm resume DIR
 ;;
@@ -326,6 +326,17 @@
   (let ((m (member name args)))
     (if (and m (pair? (cdr m))) (string->number (cadr m)) default)))
 
+;; Changes the starting value of one variable in the rules file's entries
+;; (value #f: leave it as written).
+(define (set-start-variable entries name value)
+  (if (not value)
+      entries
+      (map (lambda (e)
+             (if (and (eq? (car e) 'variable) (eq? (cadr e) name))
+                 (cons 'variable (cons name (cons value (cdddr e))))
+                 e))
+           entries)))
+
 (define (positional args)
   (let loop ((as args) (acc '()))
     (cond ((null? as) (reverse acc))
@@ -359,9 +370,11 @@
     (set! game-dir dir)
     (ensure-directory (string-append dir "/steps"))
     (let* ((state (initial-state seats (option args "--seed" 48151623) (prelude-source)
-                                 (load-rules-file
-                                  (read-text-file (string-append (metanomicon-home)
-                                                                 "/game/initial-rules.scm")))))
+                                 (set-start-variable
+                                  (load-rules-file
+                                   (read-text-file (string-append (metanomicon-home)
+                                                                  "/game/initial-rules.scm")))
+                                  'message-length (option args "--message-length" #f))))
            (d (make-driver state)))
       (set! meta (list (cons 'seats seats)
                        (cons 'fuel (option args "--fuel" default-fuel))
