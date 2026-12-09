@@ -25,7 +25,7 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, ValidationError
 
-from .host import Host, project_home
+from .host import Host, project_home, scheme_string
 from .seats import BILL_TEMPLATE, DEFAULT_REPLIES, Seat
 
 TOOL_OUTPUT_LIMIT = 8_000    # characters of one tool result the agent sees
@@ -56,20 +56,21 @@ suspicions and promises you have made.
 Replies, by request kind:
 - choose-action: `pass`, or `(propose BILL)`, or another action the
   request lists, written `(NAME ARG ...)`.
-- debate: your speech as a Scheme string, such as "I support this
-  because ...", or #f to stay silent.
+- debate: your speech as plain text, or #f to stay silent.
 - vote: `(yes "one-sentence reason")` or `(no "one-sentence reason")`.
 
 A bill looks like this. It must contain at least one item and change
 the game, or it is invalid, ends your turn and scores nothing extra:
 
 """ + BILL_TEMPLATE + """
-Tools: you have at most {max_tool_calls} tool calls for each request.
-read_state without a key leaves out the rule and prelude source; read
-those with read_rules. simulate_bill shows what a bill would do before it
-is real. Long tool results are cut short. If the host cannot read your
-reply you get one chance to fix it; after that you pass, stay silent or
-vote no.
+Tools: you have at most {max_tool_calls} tool calls for each request, so
+spend them well. Every prompt lists the rules with their glossaries; read
+the source only of the rules you need, with read_rules. read_state
+without a key leaves out the rule and prelude source. Keep calls for
+simulate_bill: a bill that has not been simulated often does not do what
+its author thinks, in your bills and in others'. Long tool results are cut
+short. If the host cannot read your reply you get one chance to fix it;
+after that you pass, stay silent or vote no.
 """
 
 
@@ -81,6 +82,7 @@ class AgentConfig:
     max_tool_calls: int = 12
     time_limit: float = 300.0      # seconds for one request
     max_tokens: int = 8_000
+    cache_prompts: bool = True     # Anthropic prompt caching
 
 
 def characters_dir() -> Path:
@@ -146,6 +148,26 @@ def record_digest(game_dir: Path | None, limit: int = DIGEST_LIMIT) -> str:
     return "\n".join(reversed(out)) or "(no record yet)"
 
 
+# Uses kernel primitives only, so a law that redefines a prelude helper
+# cannot break the index.
+_RULES_INDEX_EXPR = """
+(let loop ((rs (cdr (assq 'rules state))) (acc '()))
+  (if (null? rs)
+      (reverse acc)
+      (loop (cdr rs) (cons (list (car (car rs)) (car (cdr (cdr (car rs))))) acc))))"""
+_INDEX_ENTRY = re.compile(r'\(([^\s()"]+) "((?:[^"\\]|\\.)*)"\)')
+
+
+def rules_index(host: Host) -> str:
+    """One line per rule: its name and glossary entry."""
+    result = host.run_scheme(_RULES_INDEX_EXPR)
+    if not result.get("ok"):
+        return ";; could not list the rules: " + result.get("error", "")
+    entries = _INDEX_ENTRY.findall(result.get("value", ""))
+    return "\n".join(f"{name}: {gloss.replace(chr(92) + chr(34), chr(34))}"
+                     for name, gloss in entries)
+
+
 def clip(text: str, limit: int = TOOL_OUTPUT_LIMIT) -> str:
     if len(text) <= limit:
         return text
@@ -163,6 +185,15 @@ def _show(result: dict) -> str:
 _STRING = r'"(?:[^"\\]|\\.)*"'
 _VOTE = re.compile(rf"(?:yes|no|\(\s*(?:yes|no)(?:\s+{_STRING})?\s*\))", re.S)
 _SPEECH = re.compile(rf"(?:#f|{_STRING})", re.S)
+
+
+def as_speech(reply: str) -> str:
+    """A debate reply as the host wants it: a Scheme string or #f. Plain
+    text is quoted, since models often forget to."""
+    reply = reply.strip()
+    if _SPEECH.fullmatch(reply):
+        return reply
+    return scheme_string(reply)
 
 
 def listed_actions(body: str) -> list[str] | None:
@@ -281,9 +312,12 @@ class AgentSeat(Seat):
 
         @tool(name="read_rules")
         async def read_rules(
-            name: Annotated[str | None, Field(description="A rule's name; omit for all rules.")] = None,
+            name: Annotated[str | None, Field(description=(
+                "A rule's name; omit for the list of rules and glossaries."))] = None,
         ) -> str:
-            """Source and glossary entry of one rule, or of all the rules."""
+            """Source and glossary entry of one rule."""
+            if not name:
+                return seat._tool("read_rules", {}, lambda: rules_index(host()))
             return seat._tool("read_rules", {"name": name}, lambda: _show(host().read_rules(name)))
 
         @tool(name="read_state")
@@ -344,6 +378,8 @@ class AgentSeat(Seat):
             "## Your notebook (private)\n" + self.read_notebook(),
             "## The public record so far\n" + record_digest(host.directory),
             "## Variables now (including scores)\n" + clip(scores, 3000),
+            "## The rules now (name: glossary; read the source with read_rules)\n"
+            + clip(rules_index(host), 12_000),
             f"## The request: {request['kind']}, turn {request.get('turn')}\n"
             + request.get("body", ""),
         ])
@@ -372,15 +408,28 @@ class AgentSeat(Seat):
     async def _answer(self, request: dict, host: Host) -> Answer | None:
         from agent_framework import Agent
 
-        agent = Agent(self.client_factory(self.config), self.instructions,
+        caching = self.config.cache_prompts and self.config.provider == "anthropic"
+        # With caching, the system prompt is one block marked for caching:
+        # it is the same for every request, so later requests reuse it. The
+        # top-level cache_control also caches each request's conversation
+        # as it grows, so each model call in the tool loop reuses the last.
+        instructions: Any = ([{"type": "text", "text": self.instructions,
+                               "cache_control": {"type": "ephemeral"}}]
+                             if caching else self.instructions)
+        agent = Agent(self.client_factory(self.config), instructions,
                       name=self.name, tools=self.tools())
         session = agent.create_session()
-        options = {"response_format": Answer, "max_tokens": self.config.max_tokens}
+        options: dict[str, Any] = {"response_format": Answer,
+                                   "max_tokens": self.config.max_tokens}
+        if caching:
+            options["cache_control"] = {"type": "ephemeral"}
         message = self.prompt(request, host)
         self.log("prompt", instructions=self.instructions, prompt=message)
         for attempt in (1, 2):
             response = await agent.run(message, session=session, options=options)
             answer, problem = self._read_answer(response)
+            if answer is not None and request["kind"] == "debate":
+                answer.reply = as_speech(answer.reply)
             if answer is not None:
                 problem = reply_problem(answer.reply, request["kind"], request.get("body", ""), host)
             self.log("reply", attempt=attempt, text=response.text, problem=problem,

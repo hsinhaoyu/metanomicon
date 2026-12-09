@@ -22,7 +22,13 @@ from agent_framework import (
 )
 
 from metanomicon import AgentConfig, AgentSeat, Host, ScriptedSeat, play
-from metanomicon.agents import listed_actions, record_digest, reply_problem
+from metanomicon.agents import (
+    as_speech,
+    listed_actions,
+    record_digest,
+    reply_problem,
+    rules_index,
+)
 
 GOLD_BILL = ('(bill (explanation "Introduce gold.") '
              '(define-variable gold ((ada . 5) (bob . 5) (cy . 5)) "Each player\'s gold."))')
@@ -45,6 +51,8 @@ class FakeClient(FunctionInvocationLayer, ChatMiddlewareLayer, BaseChatClient):
                             options: Any, **kwargs: Any) -> Any:
         async def respond() -> ChatResponse:
             instructions = options.get("instructions") if options else None
+            if isinstance(instructions, list):  # system blocks, for prompt caching
+                instructions = "\n\n".join(b["text"] for b in instructions)
             self.seen.append(([Message("system", [instructions])] if instructions else [])
                              + list(messages))
             step = self.steps.pop(0) if self.steps else {"reply": "pass"}
@@ -87,7 +95,7 @@ def test_agent_proposes_after_using_tools(game: Host) -> None:
         ("read_state", {}),
         ("simulate_bill", {"bill": GOLD_BILL, "answers": "((* vote yes))", "steps": 3}),
         {"reply": f"(propose {GOLD_BILL})", "note": "Proposed gold; bob seemed keen."},
-        {"reply": '"Gold makes the game richer."', "note": ""},
+        {"reply": "Gold makes the game richer.", "note": ""},   # plain text is quoted
         {"reply": '(yes "It is my bill.")', "note": ""},
     ]
     lines: list[str] = []
@@ -107,6 +115,7 @@ def test_agent_proposes_after_using_tools(game: Host) -> None:
     assert "You are the Lawyer." in first
     assert "## The request: choose-action, turn 1" in first
     assert "(game-started (ada bob cy))" in first
+    assert "winner: The first player to reach 20 points wins" in first   # the rules index
 
     # Tool results came from the host: the rule, a brief state, a simulation.
     results = tool_results(seen[3])
@@ -206,3 +215,15 @@ def test_brief_views(game: Host) -> None:
     past = game.read_past_state(0, brief=True)["value"]
     assert "(scores" in past and "(prelude" not in past and "(rules" not in past
     assert game.read_past_state(0, "turn")["value"] == "1"
+
+
+def test_speeches_and_rules_index(game: Host) -> None:
+    assert as_speech("Fine by me.") == '"Fine by me."'
+    assert as_speech('He said "no".') == '"He said \\"no\\"."'
+    assert as_speech('"Already quoted."') == '"Already quoted."'
+    assert as_speech("#f") == "#f"
+    assert as_speech('"Fair" is a word.') == '"\\"Fair\\" is a word."'
+    index = rules_index(game).splitlines()
+    assert len(index) == 35
+    assert 'parse-vote: Reads a vote: yes, no, (yes "reason") or (no "reason").' in index[
+        [line.split(":")[0] for line in index].index("parse-vote")]
