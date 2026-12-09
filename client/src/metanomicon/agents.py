@@ -63,6 +63,17 @@ A bill looks like this. It must contain at least one item and change
 the game, or it is invalid, ends your turn and scores nothing extra:
 
 """ + BILL_TEMPLATE + """
+When a bill takes effect: the vote, the enactment, the scoring and the
+win check all happen in the last step of the turn, and that whole step
+runs the rules loaded when the step began. So a passed bill's new or
+amended rules first run on the next turn: the turn that passes a new
+score or winner rule is still scored and judged by the old ones. But the
+old rules see the state after enactment, so any rule that reads the
+state (variables, scores, or rule source in `rules`) already sees the
+bill's changes. Work out a bill's payoff with this in mind, and check it
+with simulate_bill, which runs the real steps. (A law could change this
+timing; the rules in force decide.)
+
 Tools: you have at most {max_tool_calls} tool calls for each request, so
 spend them well. Every prompt lists the rules with their glossaries; read
 the source only of the rules you need, with read_rules. read_state
