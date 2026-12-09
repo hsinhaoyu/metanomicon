@@ -108,6 +108,9 @@ class Host:
                 raise HostError("the host exited while answering a query")
             if message.get("type") == "result" and message.get("id") == qid:
                 return message
+            if message.get("type") == "error" and message.get("id") in (None, qid):
+                # the host could not read the query: waiting longer would hang
+                raise HostError(f"the host could not answer the query: {message.get('message')}")
             self._buffer.append(message)
 
     def read_state(self, key: str | None = None, *, brief: bool = False) -> dict:

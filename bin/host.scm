@@ -45,6 +45,18 @@
 ;;; ------------------------------------------------------------------
 ;;; Protocol output
 
+;; One line of input, however long. Chibi's read-line splits lines longer
+;; than 8191 characters, which broke long bills sent to the simulator.
+(define (read-whole-line)
+  (let ((first (read-char)))
+    (if (eof-object? first)
+        first
+        (let ((out (open-output-string)))
+          (let loop ((c first))
+            (cond ((or (eof-object? c) (char=? c #\newline))
+                   (get-output-string out))
+                  (else (write-char c out) (loop (read-char)))))))))
+
 (define (send! alist)
   (write-string (json-write-string alist))
   (newline)
@@ -236,7 +248,7 @@
         (let ((ids (map cadr requests)))
           ;; inbox in request order
           (map (lambda (id) (find (lambda (r) (equal? (cadr r) id)) replies)) ids))
-        (let ((line (read-line)))
+        (let ((line (read-whole-line)))
           (cond
            ((eof-object? line) #f)
            ((string=? line "") (loop waiting replies))

@@ -45,6 +45,7 @@ def make_seat(name: str, kind: str, args: argparse.Namespace | None = None) -> S
         if args is not None:
             config.max_tool_calls = args.tool_calls
             config.time_limit = args.time_limit
+            config.max_tokens = args.max_tokens
         try:
             return AgentSeat(name, config)
         except ValueError as e:
@@ -76,6 +77,8 @@ def anthropic_key_available() -> bool:
 
 def add_agent_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--model", default=DEFAULT_MODEL, help="model for agent seats")
+    parser.add_argument("--max-tokens", type=int, default=8_000,
+                        help="longest answer an agent may write, in tokens (default 8000)")
     parser.add_argument("--tool-calls", type=int, default=12,
                         help="tool calls an agent may make per request")
     parser.add_argument("--time-limit", type=float, default=300.0,
@@ -87,7 +90,7 @@ def make_prose_seat(name: str, kind: str, args: argparse.Namespace) -> "ProseSea
 
     if kind.startswith("agent:"):
         character, model = agent_spec(kind, args)
-        config = AgentConfig(character=character, model=model,
+        config = AgentConfig(character=character, model=model, max_tokens=args.max_tokens,
                              max_tool_calls=args.tool_calls, time_limit=args.time_limit)
         try:
             return ProseAgentSeat(name, config)

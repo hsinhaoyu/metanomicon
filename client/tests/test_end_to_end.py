@@ -70,3 +70,16 @@ def test_human_seat_commands(tmp_path: Path) -> None:
     assert result is not None
     assert "3" in shown
     assert any("simple majority" in s for s in shown)
+
+
+def test_a_query_longer_than_a_chibi_line(tmp_path: Path) -> None:
+    """Chibi's read-line splits lines over 8191 characters; the host must
+    read a long query whole (ai-game4 hung on a long simulated bill)."""
+    host = Host.new_game(tmp_path / "game", ["ada", "bob"], max_turns=1)
+    try:
+        host.next_message()          # hello
+        long_text = "x" * 20_000
+        result = host.run_scheme(f'(string-length "{long_text}")')
+        assert result["value"] == "20000"
+    finally:
+        host.close()
