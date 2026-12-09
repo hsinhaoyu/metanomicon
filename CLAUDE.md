@@ -1,0 +1,119 @@
+# Metanomicon
+
+A self-modifying game (after Suber's Nomic) in which every rule, including the
+engine, is a Scheme program players can amend. The full design is in
+`Metanomicon Design Document.md`; read it before changing anything.
+
+## Status (Dec 9, 2026)
+
+- **Phase 1, the language: done.** A Scheme interpreter written in Scheme with
+  fuel and memory limits; 83 tests.
+- **Phase 2, the game for humans: done.** Engine rules, host, JSON Lines
+  protocol, Python terminal client; 30 game tests and 3 client end-to-end tests.
+- **Phase 3, AI players: started.** `agent:CHARACTER` seats built on Microsoft
+  Agent Framework (`agent-framework-core` and `agent-framework-anthropic`,
+  pinned; never the `agent-framework` meta-package, which pulls in MCP, DevUI
+  and ~20 integrations). Tested only with a fake model client so far.
+- **Next:** milestone 4, Ada (`agent:lawyer`) against two scripted seats on
+  the real Anthropic API, about 20 turns, Claude Sonnet 5.5. Then all three
+  agents, then the Foundry client factory and a seat configuration file.
+- First commit made Dec 10, 2026, on main. Commit only when the user asks.
+
+## Layout
+
+```
+src/metanomicon/   Scheme libraries (R7RS, run on Chibi-Scheme)
+  values.sld       opaque records: closures, primitives, continuations, macros, signals
+  reader.sld       the game language's own reader (exact numbers only, no datum labels)
+  printer.sld      iterative printer for game values
+  pretty.sld       pretty-printer, host only (game code cannot call it)
+  kernel.sld       the CPS evaluator: special forms, primitives, budgets
+  prelude.sld      loads prelude/prelude.scm into a standard environment
+  game.sld         pure game core: initial state, run-step, simulate, run-scheme, recovery
+  driver.sld       step loop logic: rollback, crises, engine fallback (no input or output)
+  json.sld         JSON reader and writer for the protocol
+prelude/prelude.scm    standard procedures written in the game language
+game/initial-rules.scm the starting engine and laws, in the game language
+bin/host.scm       the host: JSON Lines on stdin/stdout, saves games, resumes
+bin/repl.scm       a REPL for the game language
+tests/             kernel-test.scm, game-test.scm (Scheme)
+client/            Python client (uv): host.py, seats.py, table.py, cli.py,
+                   agents.py (AI seats: tools, notebook, record digest, checks); tests/
+characters/        preamble.md and one prompt per character (lawyer, steward, trickster)
+games/             saved games (gitignored)
+```
+
+## Commands
+
+```
+make test            all tests (kernel, game, client); takes about a minute
+make test-kernel | test-game | test-client
+make repl            try the game language by hand
+make client-setup    create the client's Python environment (uv sync)
+cd client && ./metanomicon new ../games/NAME --seat ada=human --seat bob=human --seat cy=supporter
+cd client && ./metanomicon resume ../games/NAME --seat ...
+cd client && ./metanomicon new /tmp/g1 --seat ada=agent:lawyer --seat bob=supporter --seat cy=passer --max-turns 20
+```
+
+Seat kinds: `human`, `passer` (passes, votes no), `supporter` (passes, votes yes),
+`agent:CHARACTER` (needs `ANTHROPIC_API_KEY` in the environment or in `.env` at
+the root, which is gitignored; options `--model`, `--tool-calls`, `--time-limit`).
+An agent's notebook and log go to `agents/` in the game folder.
+
+## Decisions the user made
+
+- Name: Metanomicon. Blog: *Metamagical Vibes*.
+- Three phases, built in order: language, game for humans, game for AI.
+- The game (engine, laws, host) is Scheme on Chibi-Scheme. The client and the
+  Phase 3 orchestrator are Python, managed with **uv** (never pip or venv
+  directly).
+- JSON Lines carries only the message envelope; game content travels as Scheme
+  text inside strings.
+- The engine, not the host, delays amendments to the next turn: vote,
+  enactment, scoring and win check all happen in the turn's last step.
+- The host saves every step (state and inbox) as a numbered file.
+- Rule source in the state is pretty-printed by the host when it changes.
+- Debate order: seat order starting after the proposer, ending with the
+  proposer, set by the amendable rule `debate-order`.
+- A bill must change the game: at least one item, and enacting it must
+  change the state (`bill-problem`, Dec 10). This stops allies trading empty
+  bills for points; trivial changes (a glossary, an unused variable) still count.
+- Only `engine-step` and `accept?` start protected. One majority vote can
+  therefore change `winner` or `score`; this is known and was left open.
+
+## Things that will bite you
+
+- **Chibi-Scheme limits.** Host recursion deeper than about 100,000 frames
+  kills Chibi uncatchably. `apply` with millions of arguments segfaults.
+  `equal?` on long lists is pathologically slow. So host code must never
+  recurse over game-sized data, and never use host `apply`, `equal?` or
+  `write` on game data: use the iterative helpers in the kernel and printer.
+- **Chibi's variadic `+ - * /` are very slow when passed as values.** Wrap
+  them in two-argument lambdas (see `add2` and friends in kernel.sld).
+- **Game data is immutable** (no `set-car!`, `vector-set!`, `string-set!`), so
+  it can never be cyclic. Numbers are exact and capped at 4096 bits. Keep both
+  invariants.
+- **Memory budget** = data allocated plus 4 units per live continuation frame
+  (the `kont` macro tracks depth). Tail calls add no frames.
+- **Speed:** about 450k game steps per second; one engine step takes about
+  130 ms, mostly rebuilding the prelude and rules.
+- **Agent design (decided):** a fresh context per request with a private
+  notebook and a digest of `record.scm`, not one long session; replies are raw
+  Scheme checked by the game's reader, with one retry. Agent tools use the
+  host's `brief` views (no prelude or rule source). Tools are `async` so they
+  run on the event loop thread: the host is not thread-safe.
+- **Imports:** `caddr` and friends need `(scheme cxr)`; `filter` and `any` in
+  host code need `(srfi 1)`.
+- **Run pytest as `uv run python -m pytest`.** Plain `uv run pytest` can pick up
+  another pytest on PATH (Anaconda's here), which lacks the client's packages.
+- **Python environment:** if the project ever sits in iCloud Drive, iCloud
+  flags dot-folders hidden and Python 3.12+ skips the hidden `.pth` file, so
+  `uv run metanomicon` fails. `client/metanomicon` sets `PYTHONPATH` to work
+  around it, and pytest uses `pythonpath = ["src"]`.
+- `bin/host.scm` refuses `new` on a folder that already holds a game. Never
+  test against `games/` (the user's real games); use a scratch directory.
+
+## Working with the user
+
+- Don't use the question dialog tool. Ask in the message: numbered questions,
+  lettered options, a marked recommendation, so they can answer like "1a 2b".

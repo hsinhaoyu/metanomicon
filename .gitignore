@@ -1,0 +1,6 @@
+client/.venv/
+__pycache__/
+.pytest_cache/
+games/
+.env
+.DS_Store
