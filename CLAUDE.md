@@ -1,8 +1,10 @@
 # Metanomicon
 
-A self-modifying game (after Suber's Nomic) in which every rule, including the
-engine, is a Scheme program players can amend. The full design is in
-`Metanomicon Design Document.md`; read it before changing anything.
+AI agents playing Nomic (after Suber) two ways, as peer games:
+**Code Nomic**, where every rule, including the engine, is a Scheme program
+players can amend, and **Prose Nomic**, ordinary Nomic with rules in English
+run by a Clerk model. Metanomicon is the project around both. The full design
+is in `docs/Metanomicon Design Document.md`; read it before changing anything.
 
 ## Status (Dec 10, 2026)
 
@@ -21,7 +23,7 @@ engine, is a Scheme program players can amend. The full design is in
   wants to win. The user kept the standard constitution.
 - **Prose Nomic (Dec 10):** a control experiment, ordinary Nomic with rules
   in English, run by a Clerk model (Opus 5.5) instead of the Scheme engine.
-  `client/src/metanomicon/prose/`, `game/prose/`. Tested with a fake model
+  `src/metanomicon/prose_nomic/`, `prose-nomic/`. Tested with a fake model
   a two-turn demo with the real Clerk, and one four-turn AI game
   (`games/prose1`: Bob and Cy shared the win, about $4.20).
 - **ai-game3 (Dec 10):** four seats, no messages, stopped after turn 10
@@ -31,49 +33,67 @@ engine, is a Scheme program players can amend. The full design is in
   their own model (`agent:lawyer@claude-opus-5-5`).
 - **Was next:** a four-seat game (`dee=agent:player`) with `--tool-calls 4`.
   Then the Foundry client factory and a seat configuration file.
+- **Reorganised (Dec 11):** the two games are peers, `code-nomic/` and
+  `prose-nomic/`, each with its own rules, `prompts/guide.md` and
+  `prompts/characters/` (not shared between games; the five both have start
+  identical). One Python package at the root with `common/`, `code_nomic/`,
+  `prose_nomic/`; commands `metanomicon code …` and `metanomicon prose …`.
 - First commit made Dec 10, 2026, on main. Commit only when the user asks.
 
 ## Layout
 
 ```
-src/metanomicon/   Scheme libraries (R7RS, run on Chibi-Scheme)
-  values.sld       opaque records: closures, primitives, continuations, macros, signals
-  reader.sld       the game language's own reader (exact numbers only, no datum labels)
-  printer.sld      iterative printer for game values
-  pretty.sld       pretty-printer, host only (game code cannot call it)
-  kernel.sld       the CPS evaluator: special forms, primitives, budgets
-  prelude.sld      loads prelude/prelude.scm into a standard environment
-  game.sld         pure game core: initial state, run-step, simulate, run-scheme, recovery
-  driver.sld       step loop logic: rollback, crises, engine fallback (no input or output)
-  json.sld         JSON reader and writer for the protocol
-prelude/prelude.scm    standard procedures written in the game language
-game/initial-rules.scm the starting engine and laws, in the game language
-bin/host.scm       the host: JSON Lines on stdin/stdout, saves games, resumes
-bin/repl.scm       a REPL for the game language
-tests/             kernel-test.scm, game-test.scm (Scheme)
-client/            Python client (uv): host.py, seats.py, table.py, cli.py,
-                   agents.py (AI seats: tools, notebook, record digest, checks);
-                   prose/ (prose Nomic: game state, Clerk, seats, loop); tests/
-game/prose/        prose Nomic: initial-rules.md, clerk.md (the Clerk's prompt), preamble.md
-characters/        preamble.md and one prompt per character (lawyer, steward, trickster, player)
-games/             saved games (gitignored)
+code-nomic/            CODE NOMIC: everything except its Python
+  lib/metanomicon/     Scheme libraries (R7RS, run on Chibi-Scheme)
+    values.sld         opaque records: closures, primitives, continuations, macros, signals
+    reader.sld         the game language's own reader (exact numbers only, no datum labels)
+    printer.sld        iterative printer for game values
+    pretty.sld         pretty-printer, host only (game code cannot call it)
+    kernel.sld         the CPS evaluator: special forms, primitives, budgets
+    prelude.sld        loads prelude.scm into a standard environment
+    game.sld           pure game core: initial state, run-step, simulate, run-scheme, recovery
+    driver.sld         step loop logic: rollback, crises, engine fallback (no input or output)
+    json.sld           JSON reader and writer for the protocol
+  prelude.scm          standard procedures written in the game language
+  initial-rules.scm    the starting engine and laws, in the game language
+  bin/host.scm         the host: JSON Lines on stdin/stdout, saves games, resumes
+  bin/repl.scm         a REPL for the game language
+  tests/               kernel-test.scm, game-test.scm (Scheme)
+  prompts/guide.md     the agents' manual (system prompt = guide + character)
+  prompts/characters/  lawyer, steward, trickster, player, trickster-player,
+                       tinkerer, tinkerer-player, hacker
+prose-nomic/           PROSE NOMIC: everything except its Python
+  initial-rules.md     the starting rules
+  prompts/guide.md     the agents' manual
+  prompts/clerk.md     the Clerk's prompt
+  prompts/characters/  lawyer, steward, trickster, player, trickster-player
+src/metanomicon/       the Python (uv), one package
+  cli.py               metanomicon code new|resume, metanomicon prose new|resume
+  common/              paths, llm (AgentConfig, make_client, run_structured, clip),
+                       prompts (guide + character), memory (notebook, messages, log)
+  code_nomic/          host.py, seats.py, table.py, agents.py (AI seats: tools, record digest, checks)
+  prose_nomic/         game state, Clerk, seats, loop
+tests/                 Python tests: common/, code_nomic/, prose_nomic/, test_cli.py;
+                       fake_model.py (a scripted model client)
+docs/                  the design document
+games/                 saved games (gitignored)
 ```
 
 ## Commands
 
 ```
-make test            all tests (kernel, game, client); takes about a minute
-make test-kernel | test-game | test-client
-make repl            try the game language by hand
-make client-setup    create the client's Python environment (uv sync)
-cd client && ./metanomicon new ../games/NAME --seat ada=human --seat bob=human --seat cy=supporter
-cd client && ./metanomicon resume ../games/NAME     (seats and options from the game's seats.json)
-cd client && ./metanomicon new /tmp/g1 --seat ada=agent:lawyer --seat bob=supporter --seat cy=passer --max-turns 20
-cd client && ./metanomicon new ../games/NAME --seat ada=agent:lawyer --seat bob=agent:steward --seat cy=agent:trickster --seat dee=agent:player --tool-calls 4 --max-turns 60
-cd client && ./metanomicon prose new ../games/NAME --seat ada=agent:lawyer --seat bob=agent:steward --seat cy=agent:trickster --seat dee=agent:player --tool-calls 4 --max-turns 60
+make test            all tests (kernel, game, Python); takes about a minute
+make test-kernel | test-game | test-python
+make repl            try Code Nomic's language by hand
+make setup           create the Python environment (uv sync)
+./metanomicon code new games/NAME --seat ada=human --seat bob=human --seat cy=supporter
+./metanomicon code resume games/NAME     (seats and options from the game's seats.json)
+./metanomicon code new /tmp/g1 --seat ada=agent:lawyer --seat bob=supporter --seat cy=passer --max-turns 20
+./metanomicon code new games/NAME --seat ada=agent:lawyer --seat bob=agent:steward --seat cy=agent:trickster --seat dee=agent:player --tool-calls 4 --max-turns 60
+./metanomicon prose new games/NAME --seat ada=agent:lawyer --seat bob=agent:steward --seat cy=agent:trickster --seat dee=agent:player --tool-calls 4 --max-turns 60
 ```
 
-`new --no-messages` starts a game with `message-length` 0: no private messages,
+`code new --no-messages` starts a game with `message-length` 0: no private messages,
 the debate follows the proposal directly.
 Seat kinds: `human`, `passer` (passes, votes no), `supporter` (passes, votes yes),
 `agent:CHARACTER[@MODEL]` (needs `ANTHROPIC_API_KEY` in the environment or in `.env` at
@@ -86,10 +106,12 @@ never to `record.scm`, which every agent reads.
 
 ## Decisions the user made
 
-- Name: Metanomicon. Blog: *Metamagical Vibes*.
+- Name: Metanomicon (the project). The games: Code Nomic and Prose Nomic,
+  folders `code-nomic/` and `prose-nomic/`. Blog: *Metamagical Vibes*.
+- Characters are not shared between the games: each has its own folder.
 - Three phases, built in order: language, game for humans, game for AI.
-- The game (engine, laws, host) is Scheme on Chibi-Scheme. The client and the
-  Phase 3 orchestrator are Python, managed with **uv** (never pip or venv
+- Code Nomic's game (engine, laws, host) is Scheme on Chibi-Scheme. Everything
+  else (its client, Prose Nomic, the agents) is Python, managed with **uv** (never pip or venv
   directly).
 - JSON Lines carries only the message envelope; game content travels as Scheme
   text inside strings.
@@ -135,12 +157,15 @@ never to `record.scm`, which every agent reads.
 - **Imports:** `caddr` and friends need `(scheme cxr)`; `filter` and `any` in
   host code need `(srfi 1)`.
 - **Run pytest as `uv run python -m pytest`.** Plain `uv run pytest` can pick up
-  another pytest on PATH (Anaconda's here), which lacks the client's packages.
+  another pytest on PATH (Anaconda's here), which lacks the project's packages.
 - **Python environment:** if the project ever sits in iCloud Drive, iCloud
   flags dot-folders hidden and Python 3.12+ skips the hidden `.pth` file, so
-  `uv run metanomicon` fails. `client/metanomicon` sets `PYTHONPATH` to work
-  around it, and pytest uses `pythonpath = ["src"]`.
-- `bin/host.scm` refuses `new` on a folder that already holds a game. Never
+  `uv run metanomicon` fails. The `./metanomicon` launcher sets `PYTHONPATH` to
+  work around it, and pytest uses `pythonpath = ["src", "tests"]`.
+- **Code Nomic's Scheme runs from `code-nomic/`** (`chibi-scheme -I lib`); the
+  host finds `prelude.scm` and `initial-rules.scm` through `CODE_NOMIC_HOME`,
+  which the Python sets. `METANOMICON_HOME` (optional) is the repository root.
+- `code-nomic/bin/host.scm` refuses `new` on a folder that already holds a game. Never
   test against `games/` (the user's real games); use a scratch directory.
 
 ## Working with the user

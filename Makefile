@@ -1,8 +1,10 @@
-SCHEME = chibi-scheme -I src
+# Code Nomic's Scheme runs from its own folder, so its relative paths
+# (lib, prelude.scm, initial-rules.scm) resolve there.
+SCHEME = cd code-nomic && chibi-scheme -I lib
 
-.PHONY: test test-kernel test-game test-client repl client-setup
+.PHONY: test test-kernel test-game test-python repl setup
 
-test: test-kernel test-game test-client
+test: test-kernel test-game test-python
 
 test-kernel:
 	$(SCHEME) tests/kernel-test.scm
@@ -10,13 +12,13 @@ test-kernel:
 test-game:
 	$(SCHEME) tests/game-test.scm
 
-test-client:
-	cd client && uv run python -m pytest -q
+test-python:
+	uv run python -m pytest -q
 
 repl:
 	$(SCHEME) bin/repl.scm
 
-# Creates the client's environment. Run the client with client/metanomicon,
+# Creates the Python environment. Run the games with ./metanomicon,
 # which works even when macOS flags .venv as hidden.
-client-setup:
-	cd client && uv sync
+setup:
+	uv sync

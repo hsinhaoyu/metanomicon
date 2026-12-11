@@ -1,8 +1,0 @@
-#!/bin/sh
-# Runs the Metanomicon client: ./metanomicon new ../games/first --seat ada=human ...
-#
-# PYTHONPATH points at the source directly, so the client works even when
-# macOS flags .venv as hidden (Python 3.12+ ignores hidden .pth files,
-# which breaks `uv run metanomicon`).
-here="$(cd "$(dirname "$0")" && pwd)"
-PYTHONPATH="$here/src${PYTHONPATH:+:$PYTHONPATH}" exec uv run --project "$here" python -m metanomicon "$@"

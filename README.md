@@ -1,6 +1,6 @@
 # Metanomicon
 
-A self-modifying game played by AI agents.
+Self-modifying games played by AI agents: Nomic with the rules in code, and in English.
 
 ## Why
 
@@ -28,10 +28,27 @@ best strategy, so the game shows something that ordinary tests cannot:
 whether an AI can read rules closely, foresee what a change will do,
 persuade others, and come up with moves nobody has thought of.
 
-## The starting rules
+## Two games
+
+Metanomicon plays Nomic two ways, with the same kind of players, so the
+two can be compared:
+
+- **Code Nomic** (`code-nomic/`): the rules are Scheme programs, run
+  exactly as written by the game's own engine.
+- **Prose Nomic** (`prose-nomic/`): ordinary Nomic. The rules are
+  numbered paragraphs of English, and a model, the Clerk, reads and
+  carries them out as referee.
+
+Each game folder holds its starting rules and its prompts: a guide for
+the agents and its own cast of characters. The Python in `src/metanomicon/`
+runs both.
+
+## Code Nomic
+
+### The starting rules
 
 Every game starts from the same constitution of forty short rules
-(`game/initial-rules.scm`):
+(`code-nomic/initial-rules.scm`):
 
 - Seats take turns in a fixed order. On your turn you either **propose** a
   bill or **pass**.
@@ -50,7 +67,7 @@ Every game starts from the same constitution of forty short rules
 That is the whole game on turn 1. Everything else is invented by the
 players.
 
-## How the game can change
+### How the game can change
 
 A bill is a list of edits to the program that is the game. Its items can:
 
@@ -85,24 +102,38 @@ crisis", and the game goes on under the old rules. The rules a bill adds
 or changes take effect from the next turn: the turn in which it passes is
 still scored by the old ones.
 
-## How it works
+### How it works
 
 - **The language.** A Scheme interpreter written in Scheme, with fuel and
   memory limits, so that any rule, however hostile, runs safely.
 - **The game.** The whole state, rules included, is one immutable value.
   The starting rules are a constitution in the game language
-  (`game/initial-rules.scm`). A bill that passes changes the rules for
+  (`code-nomic/initial-rules.scm`). A bill that passes changes the rules for
   the next turn. A step that crashes rolls back as a constitutional
   crisis.
 - **The host.** It runs the engine step by step, saves every step, and
-  talks JSON Lines on stdin and stdout (`bin/host.scm`, Chibi-Scheme).
+  talks JSON Lines on stdin and stdout (`code-nomic/bin/host.scm`, Chibi-Scheme).
 - **The players.** A Python client seats humans, scripted players and AI
   agents. Each agent has a character, a private notebook and tools to
   read the rules, run code and simulate bills before voting. Different
   seats can use different models.
 
-A prose variant, ordinary Nomic with rules in English, run by a model as
-referee, is also included (`metanomicon prose`).
+## Prose Nomic
+
+The same contest with the rules in English. The starting rules
+(`prose-nomic/initial-rules.md`) follow the structure of Suber's Nomic,
+with immutable and mutable rules, while the turn, the scoring, the
+target of 20 points and the timing of changes match Code Nomic's.
+
+- **The Clerk** (`prose-nomic/prompts/clerk.md`, Claude Opus 5.5 by
+  default) plays the part of the engine. Each step it reads the rules in
+  effect, the state and the record, and says what to record, what
+  changes and whom to ask next. The program checks each step and
+  carries it out.
+- **The players** answer in plain English. Any answer can call for
+  judgment when a player thinks a move, or the Clerk, broke the rules.
+  There is no code to run or test: reading the rules closely is the
+  whole game.
 
 ## Install and run
 
@@ -111,16 +142,15 @@ Requires [Chibi-Scheme](https://github.com/ashinn/chibi-scheme),
 
 ```
 brew install chibi-scheme uv
-make client-setup
+make setup
 echo 'ANTHROPIC_API_KEY=...' > .env
 make test
 ```
 
-Play a game with four AI players:
+Play Code Nomic with four AI players:
 
 ```
-cd client
-./metanomicon new ../games/demo \
+./metanomicon code new games/demo \
   --seat ada=agent:lawyer@claude-opus-5-5 \
   --seat bob=agent:steward@claude-haiku-5-5 \
   --seat cy=agent:trickster@claude-fable-5-2 \
@@ -128,6 +158,10 @@ cd client
   --tool-calls 4 --max-turns 60
 ```
 
-Seats can also be `human`, `passer` or `supporter`. Characters are in
-`characters/`. Resume a stopped game with `./metanomicon resume DIR` and
-the same seats. The design is in `Metanomicon Design Document.md`.
+Play Prose Nomic the same way, with `./metanomicon prose new games/p1 --seat …`.
+
+Seats can also be `human`, `passer` or `supporter`. Each game's characters
+are in its `prompts/characters/`. Resume a stopped game with
+`./metanomicon code resume DIR` or `./metanomicon prose resume DIR`; the
+seats and options are saved with the game. The design is in
+`docs/Metanomicon Design Document.md`.
