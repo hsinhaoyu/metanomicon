@@ -387,7 +387,8 @@ class AgentSeat(Seat):
             return
         entry = {"time": round(time.time(), 3), "seat": self.name,
                  "turn": self._request.get("turn"), "request": self._request.get("id"),
-                 "kind": self._request.get("kind"), "event": event, **fields}
+                 "kind": self._request.get("kind"), "event": event,
+                 "model": self.config.model, "character": self.config.character, **fields}
         with (folder / "log.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 

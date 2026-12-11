@@ -204,7 +204,8 @@ class ProseAgentSeat(ProseSeat):
     def log(self, event: str, **fields: Any) -> None:
         entry = {"time": round(time.time(), 3), "seat": self.name,
                  "turn": self._request.get("turn"), "kind": self._request.get("kind"),
-                 "event": event, **fields}
+                 "event": event, "model": self.config.model,
+                 "character": self.config.character, **fields}
         self._append("log.jsonl", json.dumps(entry, ensure_ascii=False, default=str) + "\n")
 
     def tools(self) -> list[Any]:

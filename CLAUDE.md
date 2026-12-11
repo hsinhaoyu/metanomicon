@@ -67,7 +67,7 @@ make test-kernel | test-game | test-client
 make repl            try the game language by hand
 make client-setup    create the client's Python environment (uv sync)
 cd client && ./metanomicon new ../games/NAME --seat ada=human --seat bob=human --seat cy=supporter
-cd client && ./metanomicon resume ../games/NAME --seat ...
+cd client && ./metanomicon resume ../games/NAME     (seats and options from the game's seats.json)
 cd client && ./metanomicon new /tmp/g1 --seat ada=agent:lawyer --seat bob=supporter --seat cy=passer --max-turns 20
 cd client && ./metanomicon new ../games/NAME --seat ada=agent:lawyer --seat bob=agent:steward --seat cy=agent:trickster --seat dee=agent:player --tool-calls 4 --max-turns 60
 cd client && ./metanomicon prose new ../games/NAME --seat ada=agent:lawyer --seat bob=agent:steward --seat cy=agent:trickster --seat dee=agent:player --tool-calls 4 --max-turns 60
@@ -78,8 +78,10 @@ the debate follows the proposal directly.
 Seat kinds: `human`, `passer` (passes, votes no), `supporter` (passes, votes yes),
 `agent:CHARACTER[@MODEL]` (needs `ANTHROPIC_API_KEY` in the environment or in `.env` at
 the root, which is gitignored; options `--model`, `--tool-calls`, `--time-limit`).
+`seats.json` in the game folder records each seat's kind, character and model
+and the agent options; `resume` uses it unless `--seat` is given (and rewrites it).
 An agent's notebook, received messages and log go to `agents/` in the game
-folder. Private notifications (messages between seats) go to `private/SEAT.scm`,
+folder; every log entry names the seat's model and character. Private notifications (messages between seats) go to `private/SEAT.scm`,
 never to `record.scm`, which every agent reads.
 
 ## Decisions the user made

@@ -1,7 +1,8 @@
 """Command line: start or resume a game with humans at the terminal.
 
   metanomicon new DIR --seat ada=agent:lawyer --seat bob=human --seat cy=passer
-  metanomicon resume DIR --seat ada=agent:lawyer ...
+  metanomicon resume DIR          (the seats and options the game was saved with)
+  metanomicon resume DIR --seat ada=agent:lawyer ...   (or new ones)
   metanomicon prose new DIR --seat ada=agent:lawyer ...   (Nomic in English, run by a Clerk model)
   metanomicon prose resume DIR --seat ...
 
@@ -16,9 +17,11 @@ agent:lawyer@claude-opus-5-5; other agent seats use --model.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from .agents import DEFAULT_MODEL, AgentConfig, AgentSeat
 from .host import Host, project_home
@@ -27,6 +30,62 @@ from .table import play
 
 if TYPE_CHECKING:
     from .prose import ProseSeat
+
+
+SETUP_FILE = "seats.json"
+OPTION_DEFAULTS: dict[str, Any] = {"model": DEFAULT_MODEL, "max_tokens": 8_000,
+                                   "tool_calls": 12, "time_limit": 300.0}
+
+
+def resolve_options(args: argparse.Namespace, saved: dict[str, Any] | None = None) -> None:
+    """Fill agent options left unset on the command line: from the game's
+    saved setup when resuming, else from the defaults."""
+    saved = saved or {}
+    for key, default in OPTION_DEFAULTS.items():
+        if getattr(args, key, None) is None:
+            setattr(args, key, saved.get(key, default))
+
+
+def seat_specs(specs: list[str], args: argparse.Namespace) -> list[dict[str, str]]:
+    """NAME=KIND specs as records, with every agent seat's model spelled out."""
+    out = []
+    for spec in specs:
+        name, _, kind = spec.partition("=")
+        kind = kind or "human"
+        if kind.startswith("agent:"):
+            character, model = agent_spec(kind, args)
+            kind = f"agent:{character}@{model}"
+        out.append({"name": name, "kind": kind})
+    return out
+
+
+def save_setup(directory: str | Path, specs: list[str], args: argparse.Namespace) -> None:
+    """Record who sits where, as what, on which model, in the game folder,
+    so the game can be resumed and read later without the command line."""
+    setup = {"seats": seat_specs(specs, args),
+             "options": {key: getattr(args, key) for key in OPTION_DEFAULTS}}
+    # the host may not have made the folder yet; it accepts one that exists
+    Path(directory).mkdir(parents=True, exist_ok=True)
+    (Path(directory) / SETUP_FILE).write_text(json.dumps(setup, indent=2) + "\n", encoding="utf-8")
+
+
+def load_setup(directory: str | Path) -> dict[str, Any] | None:
+    path = Path(directory) / SETUP_FILE
+    if not path.exists():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def resume_specs(args: argparse.Namespace) -> list[str]:
+    """The seats for a resumed game: --seat if given, else the saved setup.
+    Agent options not given on the command line come from the saved setup."""
+    setup = load_setup(args.directory)
+    resolve_options(args, setup["options"] if setup else None)
+    if args.seat:
+        return args.seat
+    if setup is None:
+        raise SystemExit(f"no {SETUP_FILE} in {args.directory}: give the seats with --seat")
+    return [f"{s['name']}={s['kind']}" for s in setup["seats"]]
 
 
 def agent_spec(kind: str, args: argparse.Namespace | None) -> tuple[str, str]:
@@ -76,13 +135,15 @@ def anthropic_key_available() -> bool:
 
 
 def add_agent_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--model", default=DEFAULT_MODEL, help="model for agent seats")
-    parser.add_argument("--max-tokens", type=int, default=8_000,
+    # Defaults are None so that resume can tell an option given on the
+    # command line from one to take from the game's saved setup.
+    parser.add_argument("--model", help=f"model for agent seats (default {DEFAULT_MODEL})")
+    parser.add_argument("--max-tokens", type=int,
                         help="longest answer an agent may write, in tokens (default 8000)")
-    parser.add_argument("--tool-calls", type=int, default=12,
-                        help="tool calls an agent may make per request")
-    parser.add_argument("--time-limit", type=float, default=300.0,
-                        help="seconds an agent may spend on one request")
+    parser.add_argument("--tool-calls", type=int,
+                        help="tool calls an agent may make per request (default 12)")
+    parser.add_argument("--time-limit", type=float,
+                        help="seconds an agent may spend on one request (default 300)")
 
 
 def make_prose_seat(name: str, kind: str, args: argparse.Namespace) -> "ProseSeat":
@@ -108,8 +169,13 @@ def make_prose_seat(name: str, kind: str, args: argparse.Namespace) -> "ProseSea
 def prose_main(args: argparse.Namespace) -> None:
     from .prose import Clerk, ClerkConfig, ProseGame, play as play_prose
 
+    if args.prose_command == "new":
+        resolve_options(args)
+        specs = args.seat
+    else:
+        specs = resume_specs(args)
     seats = {}
-    for spec in args.seat:
+    for spec in specs:
         name, _, kind = spec.partition("=")
         seats[name] = make_prose_seat(name, kind or "human", args)
     if len(seats) < 2:
@@ -123,6 +189,7 @@ def prose_main(args: argparse.Namespace) -> None:
         game = ProseGame.load(args.directory)
         if list(seats) != game.state["seats"]:
             raise SystemExit(f"this game's seats are {', '.join(game.state['seats'])}")
+    save_setup(args.directory, specs, args)
     clerk = Clerk(ClerkConfig(model=args.clerk_model))
     try:
         result = play_prose(game, clerk, seats)
@@ -142,9 +209,10 @@ def main(argv: list[str] | None = None) -> None:
     for command in ("new", "resume"):
         p = prose_sub.add_parser(command, help=f"{command} a prose Nomic game")
         p.add_argument("directory")
-        p.add_argument("--seat", action="append", required=True,
+        p.add_argument("--seat", action="append", required=command == "new",
                        help="NAME=KIND, in seat order; KIND is human, passer, supporter "
-                            "or agent:CHARACTER[@MODEL]")
+                            "or agent:CHARACTER[@MODEL]"
+                            + ("" if command == "new" else "; default: the seats the game was saved with"))
         if command == "new":
             p.add_argument("--max-turns", type=int)
         p.add_argument("--clerk-model", default="claude-opus-5-5", help="model for the Clerk")
@@ -164,7 +232,8 @@ def main(argv: list[str] | None = None) -> None:
 
     resume = sub.add_parser("resume", help="resume a saved game")
     resume.add_argument("directory")
-    resume.add_argument("--seat", action="append", required=True)
+    resume.add_argument("--seat", action="append",
+                        help="NAME=KIND, in seat order; default: the seats the game was saved with")
     resume.add_argument("--show-records", action="store_true")
     add_agent_options(resume)
 
@@ -172,7 +241,12 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "prose":
         prose_main(args)
         return
-    seats = parse_seats(args.seat, args)
+    if args.command == "new":
+        resolve_options(args)
+        specs = args.seat
+    else:
+        specs = resume_specs(args)
+    seats = parse_seats(specs, args)
     if any(isinstance(s, AgentSeat) for s in seats.values()) and not anthropic_key_available():
         raise SystemExit("agent seats need ANTHROPIC_API_KEY, in the environment or in "
                          f"{project_home() / '.env'}")
@@ -185,6 +259,7 @@ def main(argv: list[str] | None = None) -> None:
                              message_length=0 if args.no_messages else None)
     else:
         host = Host.resume_game(args.directory)
+    save_setup(args.directory, specs, args)
     try:
         result = play(host, seats, show_records=args.show_records)
     except KeyboardInterrupt:
