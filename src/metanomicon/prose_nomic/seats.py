@@ -19,7 +19,7 @@ from ..common.paths import prose_nomic_home
 from ..common.prompts import load_instructions
 from .game import ProseGame
 
-RECORD_LIMIT = 12_000
+RECORD_LIMIT = 20_000      # characters: about the last two or three whole turns
 
 DEFAULT_REPLIES = {"action": "pass", "message": "none", "debate": "(silent)",
                    "vote": "against", "judgment": "I decline to judge.", "other": "(no answer)"}
@@ -136,6 +136,7 @@ class ProseAgentSeat(ProseSeat):
         self.client_factory = client_factory
         self.output = output
         self.game: ProseGame | None = None
+        self._first_shown: int | None = None   # the first turn the last prompt showed
         self._request: dict = {}
         self._calls = 0
 
@@ -156,8 +157,18 @@ class ProseAgentSeat(ProseSeat):
         from agent_framework import tool
 
         @tool(name="read_record")
-        async def read_record(turn: Annotated[int, Field(description="The turn to read.")]) -> str:
-            """The full public record of one turn."""
+        async def read_record(turn: Annotated[int, Field(description=(
+                "An earlier turn that your prompt does not show in full."))]) -> str:
+            """The full public record of an earlier turn."""
+            current = self.game.state["turn"] if self.game else 0
+            first = self._first_shown
+            # Turns the prompt already holds cost no call: agents asked for
+            # the current turn about half the time in prose3 and prose4.
+            if turn > current:
+                return f"Turn {turn} has not happened yet. This is turn {current}."
+            if first is not None and turn >= first:
+                return (f"Turn {turn} is already in full in your prompt, which shows turns "
+                        f"{first} to {current}. This call was not counted.")
             if self._calls >= self.config.max_tool_calls:
                 return "No tool calls left for this request: answer now."
             self._calls += 1
@@ -170,6 +181,13 @@ class ProseAgentSeat(ProseSeat):
 
     def prompt(self, request: dict, game: ProseGame) -> str:
         files = AgentFiles(game.directory, self.name)
+        record, self._first_shown = game.recent_record(RECORD_LIMIT)
+        turn = game.state["turn"]
+        if self._first_shown is None or self._first_shown <= 1:
+            coverage = "the whole game so far"
+        else:
+            coverage = (f"turns {self._first_shown} to {turn} in full; read turns 1 to "
+                        f"{self._first_shown - 1} with read_record")
         return "\n\n".join([
             f"You are {self.name}.",
             "## Your notebook (private)\n" + files.read_notebook(),
@@ -178,7 +196,7 @@ class ProseAgentSeat(ProseSeat):
             "## Rule changes adopted this turn (in effect from the next turn under rule 105)\n"
             + game.adopted_this_turn(),
             "## The state\n" + game.summary(),
-            "## The public record, most recent last\n" + game.record_tail(RECORD_LIMIT),
+            f"## The public record, most recent last ({coverage})\n" + record,
             f"## The request: {request['kind']}, turn {request.get('turn')}\n" + request["text"]
             + (f"\n(Length limit: {request['limit']} characters.)" if request.get("limit") else ""),
         ])

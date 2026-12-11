@@ -199,3 +199,41 @@ def test_requests_made_at_once_are_answered_blind(tmp_path: Path) -> None:
                                     "Private message from bob: Vote against."]
     record = game.record_text()
     assert record.index("ada votes: for") < record.index("bob votes: against") < record.index("cy votes: for")
+
+
+def test_the_record_shows_whole_turns_and_read_record_gives_the_rest(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+
+    from metanomicon.prose_nomic import seats as seats_module
+
+    game = ProseGame.new(tmp_path / "game", ["ada", "bob"])
+    for turn in (1, 2, 3):
+        game.record(f"Turn {turn} begins.")
+        if turn == 2:
+            game.record("## Turn 2")          # a Clerk entry that repeats the heading
+        game.record(f"Turn {turn}: " + "x" * 400)
+        if turn < 3:
+            game.end_turn()
+    assert game.record_text().count("## Turn 2") == 1
+    assert game.record_turn(2).startswith("Turn 2 begins.")
+
+    text, first = game.recent_record(1000)       # room for two turns, not three
+    assert first == 2 and "## Turn 2" in text and "## Turn 1" not in text
+    text, first = game.recent_record(100)        # the current turn alone, cut
+    assert first == 4 and text.startswith("... the start of this turn is omitted")
+
+    seat = ProseAgentSeat("ada", AgentConfig(character="lawyer", max_tool_calls=1),
+                          client_factory=lambda config: None)
+    seat.game = game
+    request = {"kind": "vote", "turn": 3, "text": "Vote."}
+    assert "## The public record, most recent last (the whole game so far)" in seat.prompt(request, game)
+    monkeypatch.setattr(seats_module, "RECORD_LIMIT", 1000)
+    prompt = seat.prompt(request, game)
+    assert "(turns 2 to 3 in full; read turns 1 to 1 with read_record)" in prompt
+    assert seat._first_shown == 2
+    read = {t.name: t for t in seat.tools()}["read_record"]
+    run = lambda turn: " ".join(c.text for c in asyncio.run(read.invoke(turn=turn)))
+    assert "already in full in your prompt" in str(run(3)) and seat._calls == 0
+    assert "has not happened yet" in str(run(9)) and seat._calls == 0
+    assert "Turn 1 begins." in str(run(1)) and seat._calls == 1
+    assert "No tool calls left" in str(run(1))

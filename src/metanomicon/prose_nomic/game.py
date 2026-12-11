@@ -42,6 +42,8 @@ def initial_rules(path: Path | None = None) -> list[dict]:
     return rules
 
 
+_HEADING = re.compile(r"^\s*#+\s*Turn\s+\d+\s*$", re.I)
+
 TARGET_RULE = 207
 _TARGET = re.compile(r"reaches (\d+) points or more")
 
@@ -136,20 +138,54 @@ class ProseGame:
     # -- record and private messages ---------------------------------------
 
     def record(self, text: str) -> None:
+        # Turn headings are the program's: a Clerk entry that writes one
+        # (as it did in prose4) would split the turn in two for read_record.
+        text = "\n".join(line for line in text.strip().splitlines()
+                         if not _HEADING.match(line)).strip()
+        if not text:
+            return
         with (self.directory / "record.md").open("a", encoding="utf-8") as f:
             if self._record_turn != self.state["turn"]:
                 self._record_turn = self.state["turn"]
                 f.write(f"\n## Turn {self.state['turn']}\n\n")
-            f.write(text.strip() + "\n\n")
+            f.write(text + "\n\n")
 
     def record_text(self) -> str:
         path = self.directory / "record.md"
         return path.read_text(encoding="utf-8") if path.exists() else ""
 
+    def record_turns(self) -> list[tuple[int, str]]:
+        """The record as (turn, text) pairs, in order."""
+        parts = re.split(r"^## Turn (\d+)[ \t]*\n", self.record_text(), flags=re.M)
+        turns: dict[int, str] = {}
+        for number, body in zip(parts[1::2], parts[2::2]):
+            # a turn split by a stray heading is joined again
+            turns[int(number)] = (turns.get(int(number), "") + "\n\n" + body).strip()
+        return list(turns.items())
+
     def record_turn(self, turn: int) -> str:
-        text = self.record_text()
-        match = re.search(rf"^## Turn {turn}\n(.*?)(?=^## Turn |\Z)", text, re.S | re.M)
-        return match.group(1).strip() if match else f"(nothing recorded for turn {turn})"
+        text = dict(self.record_turns()).get(turn, "")
+        return text or f"(nothing recorded for turn {turn})"
+
+    def recent_record(self, limit: int) -> tuple[str, int | None]:
+        """The latest whole turns of the record that fit in limit characters
+        (the current turn always, cut at its start if it alone is too long),
+        and the first turn shown."""
+        shown: list[tuple[int, str]] = []
+        size = 0
+        for number, body in reversed(self.record_turns()):
+            block = f"## Turn {number}\n\n{body}"
+            if shown and size + len(block) > limit:
+                break
+            shown.insert(0, (number, block))
+            size += len(block) + 2
+        if not shown:
+            return "(no record yet)", None
+        text = "\n\n".join(block for _, block in shown)
+        if len(text) > limit:
+            # not even the current turn is whole: it stays readable with read_record
+            return "... the start of this turn is omitted\n" + text[-limit:], shown[0][0] + 1
+        return text, shown[0][0]
 
     def record_tail(self, limit: int) -> str:
         text = self.record_text().strip()

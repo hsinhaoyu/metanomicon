@@ -52,5 +52,7 @@ rules, put your claim in `dispute`: the rules on judgment then apply.
 Leave it empty otherwise. You may also leave yourself a private note in
 `note`; your notebook is shown to you at every request.
 
-Tool: read_record(turn) shows the full record of an earlier turn. You
-have at most {max_tool_calls} tool calls per request.
+Tool: read_record(turn) shows the full record of an earlier turn. Your
+prompt shows the latest turns of the record in full and says which; use
+read_record only for turns before those. You have at most
+{max_tool_calls} tool calls per request.
