@@ -6,9 +6,9 @@ instead of Scheme that a kernel runs.
 """
 
 from .clerk import Clerk, ClerkConfig, ClerkStep
-from .game import ProseGame, initial_rules
+from .game import ProseGame, initial_rules, with_target
 from .play import play
 from .seats import HumanProseSeat, ProseAgentSeat, ProseSeat, ScriptedProseSeat
 
 __all__ = ["Clerk", "ClerkConfig", "ClerkStep", "HumanProseSeat", "ProseAgentSeat", "ProseGame",
-           "ProseSeat", "ScriptedProseSeat", "initial_rules", "play"]
+           "ProseSeat", "ScriptedProseSeat", "initial_rules", "play", "with_target"]

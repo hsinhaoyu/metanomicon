@@ -42,6 +42,24 @@ def initial_rules(path: Path | None = None) -> list[dict]:
     return rules
 
 
+TARGET_RULE = 207
+_TARGET = re.compile(r"reaches (\d+) points or more")
+
+
+def with_target(rules: list[dict], target: int) -> list[dict]:
+    """The rules with a different winning score in rule 207, for a shorter
+    game. The rules file itself is not changed."""
+    out = []
+    for rule in rules:
+        if rule["number"] == TARGET_RULE:
+            text, count = _TARGET.subn(f"reaches {target} points or more", rule["text"])
+            if count != 1:
+                raise ValueError(f"rule {TARGET_RULE} does not name a target score")
+            rule = {**rule, "text": text}
+        out.append(rule)
+    return out
+
+
 def rules_text(rules: list[dict]) -> str:
     return "\n\n".join(f"{r['number']}. ({'mutable' if r['mutable'] else 'immutable'}) {r['text']}"
                        for r in sorted(rules, key=lambda r: r["number"]))

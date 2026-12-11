@@ -173,7 +173,7 @@ def make_prose_seat(name: str, kind: str, args: argparse.Namespace) -> "ProseSea
 
 
 def prose_main(args: argparse.Namespace) -> None:
-    from .prose_nomic import Clerk, ClerkConfig, ProseGame, play as play_prose
+    from .prose_nomic import Clerk, ClerkConfig, ProseGame, initial_rules, play as play_prose, with_target
 
     if args.action == "new":
         resolve_options(args)
@@ -190,7 +190,12 @@ def prose_main(args: argparse.Namespace) -> None:
         raise SystemExit("the Clerk needs ANTHROPIC_API_KEY, in the environment or in "
                          f"{project_home() / '.env'}")
     if args.action == "new":
-        game = ProseGame.new(args.directory, list(seats), max_turns=args.max_turns)
+        rules = initial_rules()
+        if args.target is not None:
+            if args.target < 1:
+                raise SystemExit("--target must be at least 1")
+            rules = with_target(rules, args.target)
+        game = ProseGame.new(args.directory, list(seats), max_turns=args.max_turns, rules=rules)
     else:
         game = ProseGame.load(args.directory)
         if list(seats) != game.state["seats"]:
@@ -240,6 +245,8 @@ def main(argv: list[str] | None = None) -> None:
                        help=seat_help + ("" if action == "new" else resume_help))
         if action == "new":
             p.add_argument("--max-turns", type=int)
+            p.add_argument("--target", type=int,
+                           help="points to win, written into rule 207 (default: the rules' 20)")
         p.add_argument("--clerk-model", default="claude-opus-5-5", help="model for the Clerk")
         add_agent_options(p)
 

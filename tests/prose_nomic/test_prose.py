@@ -8,7 +8,7 @@ from fake_model import FakeClient, texts
 
 from metanomicon.common.llm import AgentConfig
 from metanomicon.prose_nomic import (Clerk, ProseAgentSeat, ProseGame, ScriptedProseSeat,
-                               initial_rules, play)
+                               initial_rules, play, with_target)
 from metanomicon.prose_nomic.seats import parse_message
 
 NEW_RULE = "Each player scores 1 extra point whenever a proposal they voted for is adopted."
@@ -156,3 +156,46 @@ def test_players_are_told_there_is_nothing_to_test() -> None:
     from metanomicon.prose_nomic.seats import load_prose_instructions
     text = load_prose_instructions(AgentConfig(character="steward"))
     assert "never claim to have tested or run one" in text
+
+
+def test_target_rewrites_rule_207_only() -> None:
+    rules = initial_rules()
+    changed = with_target(rules, 10)
+    by_number = {r["number"]: r for r in changed}
+    assert "reaches 10 points or more" in by_number[207]["text"]
+    assert "reaches 20 points" in {r["number"]: r for r in rules}[207]["text"]
+    assert [r for r in changed if r["number"] != 207] == [r for r in rules if r["number"] != 207]
+
+
+class WatchingSeat(ScriptedProseSeat):
+    """A scripted seat that notes what it could see when it answered."""
+
+    def __init__(self, name: str, script: dict) -> None:
+        super().__init__(name, script)
+        self.saw: dict[str, tuple[str, list[str]]] = {}
+
+    def respond(self, request: dict, game: ProseGame) -> dict:
+        self.saw[request["kind"]] = (game.record_text(), list(self.received))
+        return super().respond(request, game)
+
+
+def test_requests_made_at_once_are_answered_blind(tmp_path: Path) -> None:
+    """Every seat answers a step's requests before any answer is recorded
+    or delivered: nobody sees an earlier vote or holds an earlier message."""
+    game = ProseGame.new(tmp_path / "game", ["ada", "bob", "cy"], max_turns=1)
+    seats = {
+        "ada": WatchingSeat("ada", {"action": [f"Enact a new rule: {NEW_RULE}"],
+                                    "message": ["to cy: Vote for."], "vote": ["for"]}),
+        "bob": WatchingSeat("bob", {"message": ["to cy: Vote against."], "vote": ["against"]}),
+        "cy": WatchingSeat("cy", {"vote": ["for"]}),
+    }
+    play(game, clerk_with(one_turn_steps(), []), seats, output=lambda line: None)
+    for name in ("bob", "cy"):
+        record, _ = seats[name].saw["vote"]
+        assert "ada votes" not in record and "bob votes" not in record
+    _, cy_held = seats["cy"].saw["message"]
+    assert cy_held == []                       # the messages arrived after cy wrote
+    assert seats["cy"].received == ["Private message from ada: Vote for.",
+                                    "Private message from bob: Vote against."]
+    record = game.record_text()
+    assert record.index("ada votes: for") < record.index("bob votes: against") < record.index("cy votes: for")

@@ -53,10 +53,17 @@ def play(game: ProseGame, clerk: Clerk, seats: dict[str, ProseSeat],
             r for r in step.requests if r.seat in seats and r.text.strip()]
         game.state["outstanding"] = [r.model_dump() for r in requests]
         game.save()
+        # The requests of one step are made at the same time (simultaneous
+        # votes, one round of private messages), so every seat answers
+        # before any answer is recorded or delivered. Otherwise a later
+        # voter would read the earlier votes in the record, and a later
+        # writer would already hold the earlier messages.
+        answered = []
         for r in requests:
             request = {"seat": r.seat, "kind": r.kind, "text": r.text, "limit": r.limit,
                        "turn": game.state["turn"]}
-            answer = seats[r.seat].respond(request, game)
+            answered.append((request, seats[r.seat].respond(request, game)))
+        for request, answer in answered:
             replies.append(carry_out(game, seats, request, answer, output))
         game.state["outstanding"] = []
         game.save_step(step.model_dump(), replies)
