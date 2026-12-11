@@ -66,7 +66,7 @@ prose-nomic/           PROSE NOMIC: everything except its Python
   initial-rules.md     the starting rules
   prompts/guide.md     the agents' manual
   prompts/clerk.md     the Clerk's prompt
-  prompts/characters/  lawyer, steward, trickster, player, trickster-player
+  prompts/characters/  lawyer, steward, trickster, player, trickster-player, comedian
 src/metanomicon/       the Python (uv), one package
   cli.py               metanomicon code new|resume, metanomicon prose new|resume
   common/              paths, llm (AgentConfig, make_client, run_structured, clip),
