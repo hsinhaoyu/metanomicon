@@ -20,6 +20,35 @@ DEFAULT_MODEL = "claude-sonnet-5-5"
 TOOL_OUTPUT_LIMIT = 8_000    # characters of one tool result the agent sees
 
 
+class ServiceUnavailable(RuntimeError):
+    """The model API refused a request for a reason that applies to every
+    request (no credit, a bad key, no permission). The game stops and can be
+    resumed; no seat is given a default answer for it."""
+
+
+# Phrases in the API's error messages that mean the account, not the
+# request, is the problem (prose11 stopped on the first one).
+_ACCOUNT_ERRORS = ("credit balance is too low", "invalid x-api-key", "authentication_error",
+                   "permission_error", "billing", "api key")
+
+
+def is_account_error(error: BaseException) -> bool:
+    """Whether an error, or one it was raised from, says the account cannot
+    make requests at all."""
+    seen: set[int] = set()
+    stack: list[BaseException | None] = [error]
+    while stack:
+        e = stack.pop()
+        if e is None or id(e) in seen:
+            continue
+        seen.add(id(e))
+        text = f"{type(e).__name__} {e}".lower()
+        if any(phrase in text for phrase in _ACCOUNT_ERRORS):
+            return True
+        stack += [e.__cause__, e.__context__]
+    return False
+
+
 @dataclass
 class AgentConfig:
     character: str                 # a file in the game's prompts/characters/, without .md
@@ -108,11 +137,31 @@ async def run_structured(client: Any, instructions: str, prompt: str, model: typ
     log("prompt", prompt=prompt)
     for attempt in (1, 2):
         response = await agent.run(message, session=session, options=options)
+        finish = finish_reason(response)
         answer, problem = read_structured(response, model)
         if answer is not None:
             problem = check(answer)
-        log("answer", attempt=attempt, text=response.text, problem=problem, usage=usage(response))
+        elif finish == "content_filter":
+            problem = "the model declined to answer"
+        elif finish == "length":
+            problem = "your answer was cut off at the length limit; answer more briefly"
+        log("answer", attempt=attempt, finish=finish, text=response.text, problem=problem,
+            usage=usage(response))
         if answer is not None and problem is None:
             return answer
-        message = f"Your answer could not be used: {problem}. Answer again."
+        if finish == "content_filter":
+            # Claude Opus 5.5 often declines outright, or stops partway, when
+            # the request offers tools (seen in prose7); the same prompt with
+            # no tools is answered. So the retry starts afresh without them.
+            agent = Agent(client, system, name=name, tools=[])
+            session = agent.create_session()
+            message = prompt
+        else:
+            message = f"Your answer could not be used: {problem}. Answer again."
     return None
+
+
+def finish_reason(response: Any) -> str:
+    """Why the model stopped: "stop", "length", "tool_calls", "content_filter" or ""."""
+    reason = getattr(response, "finish_reason", None)
+    return str(getattr(reason, "value", reason) or "")

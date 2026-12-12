@@ -47,7 +47,7 @@ class Host:
     def new_game(cls, directory: str | Path, seats: list[str], *, seed: int | None = None,
                  max_turns: int | None = None, fuel: int | None = None,
                  memory: int | None = None, message_length: int | None = None,
-                 home: Path | None = None) -> Host:
+                 rules: str | Path | None = None, home: Path | None = None) -> Host:
         # the host runs in the repository root, so pass an absolute path
         args = ["new", str(Path(directory).resolve()), *seats]
         for flag, value in (("--seed", seed), ("--max-turns", max_turns),
@@ -55,6 +55,9 @@ class Host:
                             ("--message-length", message_length)):
             if value is not None:
                 args += [flag, str(value)]
+        if rules is not None:
+            # the host runs in its own folder, so the path must be absolute
+            args += ["--rules", str(Path(rules).resolve())]
         return cls(args, home, Path(directory).resolve())
 
     @classmethod

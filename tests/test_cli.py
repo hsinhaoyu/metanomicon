@@ -44,3 +44,18 @@ def test_resume_without_a_setup_asks_for_seats(tmp_path: Path) -> None:
         assert "--seat" in str(e)
     else:
         raise AssertionError("resume without seats.json or --seat should stop")
+
+
+def test_code_new_with_a_rules_file(tmp_path: Path) -> None:
+    from metanomicon.common.paths import code_nomic_home
+    rules = tmp_path / "my-rules.scm"
+    rules.write_text((code_nomic_home() / "initial-rules.scm").read_text().replace(
+        "The first player to reach 20 points wins", "The first player to reach 20 points (my rules) wins"))
+    game = tmp_path / "game"
+    main(["code", "new", str(game), "--seat", "ada=passer", "--seat", "bob=passer",
+          "--max-turns", "1", "--rules", str(rules)])
+    assert "(my rules)" in (game / "steps" / "000000.scm").read_text()
+    assert load_setup(game)["rules"] == str(rules)
+    # resume keeps the record of the rules the game started with
+    main(["code", "resume", str(game)])
+    assert load_setup(game)["rules"] == str(rules)

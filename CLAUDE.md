@@ -61,12 +61,14 @@ code-nomic/            CODE NOMIC: everything except its Python
   tests/               kernel-test.scm, game-test.scm (Scheme)
   prompts/guide.md     the agents' manual (system prompt = guide + character)
   prompts/characters/  lawyer, steward, trickster, player, trickster-player,
-                       tinkerer, tinkerer-player, hacker
+                       tinkerer, tinkerer-player, hacker, zen-master
 prose-nomic/           PROSE NOMIC: everything except its Python
   initial-rules.md     the starting rules
+  rulesets/            other starting rules: suber.md (Suber's 1982 rules, unchanged)
   prompts/guide.md     the agents' manual
   prompts/clerk.md     the Clerk's prompt
-  prompts/characters/  lawyer, steward, trickster, player, trickster-player, comedian
+  prompts/characters/  lawyer, steward, trickster, player, trickster-player, comedian, designer, zen-master,
+                       logician
 src/metanomicon/       the Python (uv), one package
   cli.py               metanomicon code new|resume, metanomicon prose new|resume
   common/              paths, llm (AgentConfig, make_client, run_structured, clip),
@@ -93,6 +95,19 @@ make setup           create the Python environment (uv sync)
 ./metanomicon prose new games/NAME --seat ada=agent:lawyer --seat bob=agent:steward --seat cy=agent:trickster --seat dee=agent:player --tool-calls 4 --max-turns 60
 ```
 
+`new --rules NAME|PATH` (both games) picks the starting rules: `standard` is the
+game's `initial-rules` file, a name is `rulesets/NAME.md|.scm`, else a path; it is
+saved as `rules` in `seats.json`. A Prose ruleset is numbered paragraphs (`101.` or
+`**101.**`); a rule runs until the next rule, heading or `---`; 201+ start mutable.
+The Clerk's authority comes from the rules (Dec 12, as Suber designed): if a rule
+makes the Clerk apply the rules (standard rule 110) it reads unclear rules itself;
+if no rule mentions it (Suber) it is only a scribe and, when an unclear rule matters,
+asks the current player for a `reading` (a public request kind) and the others to
+accept or dispute; disputes go to the rules' Judge.
+A Clerk rule change may carry `new_number` (amend, transmute) for rules that renumber
+changed rules, as Suber's 108 does.
+The Clerk gets dice throws when the rules mention a die, and nothing in the program
+assumes rule 105's delayed effect any more.
 `code new --no-messages` starts a game with `message-length` 0: no private messages,
 the debate follows the proposal directly.
 Seat kinds: `human`, `passer` (passes, votes no), `supporter` (passes, votes yes),
@@ -151,6 +166,17 @@ never to `record.scm`, which every agent reads.
 - **Opus refuses "your working".** Asking Claude Opus 5.5 to return its
   reasoning in an output field is refused as reasoning extraction (zero
   output tokens, stop reason `refusal`). The Clerk's log field is `basis`.
+- **Opus declines when offered tools.** Claude Opus 5.5 often stops with
+  `content_filter` (empty or cut-off JSON) when a request offers tools,
+  and answers the same prompt without them (prose7: Ada and Bob lost 4
+  answers). `run_structured` retries such an answer afresh without tools,
+  and every log entry records the finish reason.
+- **Account errors stop the game.** A seat or Clerk request that fails for any
+  reason normally becomes the default answer (pass, against, ...). But an error
+  that says the account cannot make requests (no credit, bad key, no permission:
+  `is_account_error` in `common/llm.py`) raises `ServiceUnavailable` instead; the
+  CLI stops and the open request is asked again on resume (prose11 ran out of
+  credit and recorded a "pass" ada never made).
 - **Structured outputs need strict objects:** every pydantic model sent as a
   response format needs `model_config = ConfigDict(extra="forbid")`, or the
   API rejects nested objects.

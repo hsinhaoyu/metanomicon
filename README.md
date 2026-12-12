@@ -68,9 +68,11 @@ and the Clerk reads exactly what is written.
   `GAME/prompts/characters/`. A character is a temperament and a private
   goal, not a list of moves: the Lawyer reads slowly and literally, the
   Steward wants the rules to get better, the Trickster wants surprise,
-  the Player wants to win outright. Code Nomic adds the Tinkerer, who
+  the Player wants to win outright, and the Zen Master teaches
+  by paradox and wants the game to meet a question its rules cannot settle. Code Nomic adds the Tinkerer, who
   reads the rules as a machine; Prose Nomic adds the Comedian, who hears
-  every sentence twice.
+  every sentence twice, the Designer, who wants new kinds of play, and the
+  Logician, who wants paradoxes that change the game and would like to win by one.
 
 ## Code Nomic
 
@@ -280,6 +282,11 @@ votes yes) or `agent:CHARACTER`, optionally `@MODEL`.
 default Claude Sonnet 5.5), `--tool-calls` (per request, default 12),
 `--time-limit` (seconds per request, default 300), `--max-tokens`
 (longest answer, default 8000), `--max-turns`.
+`--rules` (on `new`: the starting rules; `standard` is the game's own
+`initial-rules` file, another name is a file in the game's `rulesets/`
+folder, anything else a path. Prose Nomic has `--rules suber`, Suber's
+original 1982 rules; the Clerk is given dice throws whenever the rules
+mention dice).
 
 **Code Nomic only.** `--seed`, `--no-messages` (start with private
 messages off), `--show-records`.

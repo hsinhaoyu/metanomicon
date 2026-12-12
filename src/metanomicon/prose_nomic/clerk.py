@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import random
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -17,19 +19,24 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..common.llm import AgentConfig, make_client, run_structured
+from ..common.llm import AgentConfig, ServiceUnavailable, is_account_error, make_client, run_structured
 from ..common.paths import prose_nomic_home
 from .game import ProseGame
 
 CLERK_FILE = "prompts/clerk.md"
 DEFAULT_CLERK_MODEL = "claude-opus-5-5"
 RECORD_LIMIT = 16_000
+DICE = 6  # throws offered per step, when the rules mention dice
+_DICE_WORDS = re.compile(r"\b(die|dice)\b", re.I)
+
+ADOPTED_HEADING = ("## Rule changes adopted this turn (when they take effect is for the "
+                   "rules to say)\n")
 
 
 class ClerkRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     seat: str = Field(description="The seat asked.")
-    kind: Literal["action", "message", "debate", "vote", "judgment", "other"]
+    kind: Literal["action", "message", "debate", "vote", "judgment", "reading", "other"]
     text: str = Field(description="What the seat is asked and how to answer.")
     limit: int | None = Field(default=None, description="For a message: the most characters allowed.")
 
@@ -40,6 +47,9 @@ class RuleChange(BaseModel):
     number: int = Field(description="The rule's number; 0 to enact under the next unused number.")
     text: str = Field(default="", description="For enact and amend: the rule's full text as adopted.")
     mutable: bool | None = Field(default=None, description="For enact and transmute: whether the rule is mutable after.")
+    new_number: int | None = Field(default=None, description=(
+        "For amend and transmute: the number the rule takes afterwards, when the rules give a "
+        "changed rule a new number; omit to keep its number."))
 
 
 class ScoreSet(BaseModel):
@@ -119,13 +129,18 @@ class Clerk:
 
     def prompt(self, game: ProseGame, replies: list[dict], notes: list[str]) -> str:
         parts = [
-            "## The rules in effect this turn\n" + game.rules_in_effect(),
-            "## Rule changes adopted this turn (in effect from the next turn under rule 105 as written)\n"
-            + game.adopted_this_turn(),
+            "## The rules as they stood at the start of this turn\n" + game.rules_in_effect(),
+            ADOPTED_HEADING + game.adopted_this_turn(),
             "## The state\n" + game.summary() + f"\nPhase (your note from last step): {game.state['phase']}",
             "## The public record, most recent last\n" + game.record_tail(RECORD_LIMIT),
             "## Replies to your last requests\n" + format_replies(replies),
         ]
+        if _DICE_WORDS.search(game.rules_in_effect() + game.adopted_this_turn()):
+            throws = [random.randint(1, 6) for _ in range(DICE)]
+            self.log("dice", throws=throws)
+            parts.append("## Dice\nIf the rules call for throwing a die in this step, use these "
+                         "throws of a fair six-sided die, in order, one per throw: "
+                         + ", ".join(map(str, throws)))
         if notes:
             parts.append("## Notes from the program\n" + "\n".join(f"- {n}" for n in notes))
         parts.append("Return the next step.")
@@ -148,6 +163,8 @@ class Clerk:
                 timeout=self.config.time_limit + 120))
         except Exception as e:  # recorded; the loop decides what to do
             self.log("failure", error=f"{type(e).__name__}: {e}")
+            if is_account_error(e):  # no use trying again: stop the game now
+                raise ServiceUnavailable(f"the Clerk: {type(e).__name__}: {e}") from e
             self.output(f"!! the Clerk failed: {type(e).__name__}: {str(e)[:200]}")
             return None
 

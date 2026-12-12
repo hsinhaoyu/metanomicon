@@ -13,7 +13,8 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..common.llm import AgentConfig, clip, make_client, run_structured
+from ..common.llm import (AgentConfig, ServiceUnavailable, clip, is_account_error, make_client,
+                          run_structured)
 from ..common.memory import AgentFiles
 from ..common.paths import prose_nomic_home
 from ..common.prompts import load_instructions
@@ -22,7 +23,8 @@ from .game import ProseGame
 RECORD_LIMIT = 20_000      # characters: about the last two or three whole turns
 
 DEFAULT_REPLIES = {"action": "pass", "message": "none", "debate": "(silent)",
-                   "vote": "against", "judgment": "I decline to judge.", "other": "(no answer)"}
+                   "vote": "against", "judgment": "I decline to judge.", "reading": "(no reading)",
+                   "other": "(no answer)"}
 
 _MESSAGE = re.compile(r"\s*to\s+([\w-]+)\s*:\s*(.+)", re.S | re.I)
 
@@ -192,8 +194,8 @@ class ProseAgentSeat(ProseSeat):
             f"You are {self.name}.",
             "## Your notebook (private)\n" + files.read_notebook(),
             "## Private messages to you (only you can see these)\n" + files.read_messages(),
-            "## The rules in effect this turn\n" + game.rules_in_effect(),
-            "## Rule changes adopted this turn (in effect from the next turn under rule 105)\n"
+            "## The rules as they stood at the start of this turn\n" + game.rules_in_effect(),
+            "## Rule changes adopted this turn (when they take effect is for the rules to say)\n"
             + game.adopted_this_turn(),
             "## The state\n" + game.summary(),
             f"## The public record, most recent last ({coverage})\n" + record,
@@ -226,8 +228,10 @@ class ProseAgentSeat(ProseSeat):
                                cache=self.config.cache_prompts and self.config.provider == "anthropic",
                                check=check, log=self.log),
                 timeout=self.config.time_limit + 120))
-        except Exception as e:  # any failure counts as the default answer
+        except Exception as e:  # any failure counts as the default answer...
             self.log("failure", error=f"{type(e).__name__}: {e}")
+            if is_account_error(e):  # ...except one that stops every seat
+                raise ServiceUnavailable(f"{self.name}: {type(e).__name__}: {e}") from e
             self.output(f"   {self.name} failed ({type(e).__name__}); answering {fallback['reply']}")
             return fallback
         if answer is None:

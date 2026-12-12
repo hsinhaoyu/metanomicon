@@ -26,19 +26,39 @@ from ..common.paths import prose_nomic_home
 RULES_FILE = "initial-rules.md"
 
 
+_RULE_START = re.compile(r"\s*\**(\d+)\.\**\s+(.*)", re.S)
+
+
 def initial_rules(path: Path | None = None) -> list[dict]:
-    """Reads the numbered rules from the rules file. Rules from 201 on
-    start mutable (rule 111)."""
-    text = (path or prose_nomic_home() / RULES_FILE).read_text(encoding="utf-8")
+    """Reads the numbered rules from a rules file (default: the game's
+    initial-rules.md). A rule starts with its number ("101." or "**101.**")
+    and runs, paragraph by paragraph, until the next rule, a heading or a
+    horizontal rule; text before the first rule is not part of any rule.
+    Rules from 201 on start mutable."""
+    path = path or prose_nomic_home() / RULES_FILE
+    text = path.read_text(encoding="utf-8")
     rules: list[dict] = []
+    current: dict | None = None
     for block in re.split(r"\n\s*\n", text):
-        match = re.match(r"\s*(\d+)\.\s+(.*)", block, re.S)
+        stripped = block.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#") or re.fullmatch(r"-{3,}|\*{3,}|_{3,}", stripped):
+            current = None
+            continue
+        match = _RULE_START.match(block)
         if match:
             number = int(match.group(1))
-            body = " ".join(match.group(2).split())
-            rules.append({"number": number, "text": body, "mutable": number >= 201})
+            current = {"number": number, "text": " ".join(match.group(2).split()),
+                       "mutable": number >= 201}
+            rules.append(current)
+        elif current is not None:
+            current["text"] += "\n\n" + " ".join(stripped.split())
     if not rules:
-        raise ValueError(f"no numbered rules in {path or RULES_FILE}")
+        raise ValueError(f"no numbered rules in {path}")
+    numbers = [r["number"] for r in rules]
+    if len(set(numbers)) != len(numbers):
+        raise ValueError(f"a rule number appears twice in {path}")
     return rules
 
 
@@ -56,9 +76,12 @@ def with_target(rules: list[dict], target: int) -> list[dict]:
         if rule["number"] == TARGET_RULE:
             text, count = _TARGET.subn(f"reaches {target} points or more", rule["text"])
             if count != 1:
-                raise ValueError(f"rule {TARGET_RULE} does not name a target score")
+                raise ValueError(f"rule {TARGET_RULE} does not say \"reaches N points or more\"; "
+                                 "--target works only with rules that do")
             rule = {**rule, "text": text}
         out.append(rule)
+    if not any(r["number"] == TARGET_RULE for r in rules):
+        raise ValueError(f"there is no rule {TARGET_RULE}; --target works only with rules that have one")
     return out
 
 
@@ -245,6 +268,14 @@ class ProseGame:
                 found.append(f"{c.kind} of rule {c.number} without its full text")
             if c.kind == "transmute" and c.mutable is None:
                 found.append(f"transmute of rule {c.number} without the result (mutable true or false)")
+            new_number = getattr(c, "new_number", None)
+            if new_number is not None:
+                if c.kind not in ("amend", "transmute"):
+                    found.append(f"new_number on a {c.kind}; only amend and transmute take one")
+                elif new_number < 1:
+                    found.append(f"new number {new_number} for rule {c.number} is not a rule number")
+                elif new_number != c.number and new_number in numbers:
+                    found.append(f"rule {c.number} cannot take number {new_number}, which is in use")
         if step.current_player is not None and step.current_player not in seats:
             found.append(f"current player {step.current_player!r} is not a seat")
         for w in step.winners if step.game_over else []:
@@ -264,7 +295,10 @@ class ProseGame:
             if sc.seat in s["scores"]:
                 s["scores"][sc.seat] = sc.points
         rules = {r["number"]: dict(r) for r in s["rules"]}
+        skipped_changes = {id(c) for c in step.rule_changes if self._bad_new_number(c, s["rules"])}
         for c in step.rule_changes:
+            if id(c) in skipped_changes:
+                continue
             if c.kind == "enact" and c.number not in rules and c.text.strip():
                 number = c.number or (max(rules) + 1 if rules else 1)
                 rules[number] = {"number": number, "text": c.text.strip(),
@@ -272,14 +306,16 @@ class ProseGame:
                 s["adopted_this_turn"].append(f"enacted rule {number}")
             elif c.kind == "amend" and c.number in rules and c.text.strip():
                 rules[c.number]["text"] = c.text.strip()
-                s["adopted_this_turn"].append(f"amended rule {c.number}: {c.text.strip()}")
+                moved = self._renumber(rules, c)
+                s["adopted_this_turn"].append(f"amended rule {c.number}{moved}: {c.text.strip()}")
             elif c.kind == "repeal" and c.number in rules:
                 del rules[c.number]
                 s["adopted_this_turn"].append(f"repealed rule {c.number}")
             elif c.kind == "transmute" and c.number in rules and c.mutable is not None:
                 rules[c.number]["mutable"] = c.mutable
+                moved = self._renumber(rules, c)
                 s["adopted_this_turn"].append(
-                    f"transmuted rule {c.number}: now {'mutable' if c.mutable else 'immutable'}")
+                    f"transmuted rule {c.number}{moved}: now {'mutable' if c.mutable else 'immutable'}")
         s["rules"] = sorted(rules.values(), key=lambda r: r["number"])
         for item in step.ledger:
             if item.value == "":
@@ -298,6 +334,28 @@ class ProseGame:
         elif step.turn_ends:
             self.end_turn()
         return skipped
+
+    @staticmethod
+    def _bad_new_number(change: Any, rules: list[dict]) -> bool:
+        """A new number that cannot be given: such a change is skipped whole."""
+        new = getattr(change, "new_number", None)
+        if new is None:
+            return False
+        numbers = {r["number"] for r in rules}
+        return (change.kind not in ("amend", "transmute") or new < 1
+                or (new != change.number and new in numbers))
+
+    @staticmethod
+    def _renumber(rules: dict[int, dict], change: Any) -> str:
+        """Moves a changed rule to its new number, if it has one; returns
+        a note for the list of changes ("" when it keeps its number)."""
+        new = getattr(change, "new_number", None)
+        if new is None or new == change.number or new in rules:
+            return ""
+        rule = rules.pop(change.number)
+        rule["number"] = new
+        rules[new] = rule
+        return f" (now rule {new})"
 
     def end_turn(self) -> None:
         s = self.state

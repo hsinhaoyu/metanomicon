@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fake_model import FakeClient, texts
 
 from metanomicon.common.llm import AgentConfig
@@ -44,6 +45,20 @@ def test_initial_rules() -> None:
     assert numbers[0] == 101 and 111 in numbers and 201 in numbers and 209 in numbers
     assert all(not r["mutable"] for r in rules if r["number"] < 200)
     assert all(r["mutable"] for r in rules if r["number"] > 200)
+
+
+def test_suber_ruleset() -> None:
+    from metanomicon.common.paths import prose_nomic_home, ruleset_path
+    rules = initial_rules(ruleset_path(prose_nomic_home(), "suber", "initial-rules.md", ".md"))
+    by_number = {r["number"]: r for r in rules}
+    assert len(rules) == 29 and sum(r["mutable"] for r in rules) == 13
+    # a rule's later paragraphs stay with it; the heading after 116 ends it
+    assert by_number[213]["text"].endswith("This rule takes precedence over every other rule "
+                                           "determining the winner.")
+    assert "Mutable" not in by_number[116]["text"]
+    assert by_number[208]["text"] == "The winner is the first player to achieve 100 (positive) points."
+    with pytest.raises(ValueError, match="--target"):
+        with_target(rules, 30)
 
 
 def test_parse_message() -> None:
@@ -237,3 +252,95 @@ def test_the_record_shows_whole_turns_and_read_record_gives_the_rest(tmp_path: P
     assert "has not happened yet" in str(run(9)) and seat._calls == 0
     assert "Turn 1 begins." in str(run(1)) and seat._calls == 1
     assert "No tool calls left" in str(run(1))
+
+
+def test_a_reading_goes_on_the_record(tmp_path: Path) -> None:
+    from metanomicon.prose_nomic.play import carry_out
+    game = ProseGame.new(tmp_path / "game", ["ada", "bob"])
+    seats = {"ada": ScriptedProseSeat("ada"), "bob": ScriptedProseSeat("bob")}
+    told = carry_out(game, seats, {"seat": "ada", "kind": "reading", "text": "How many votes?"},
+                     {"reply": "More than half, by rule 114.", "dispute": ""}, lambda line: None)
+    assert told["reply"] == "More than half, by rule 114."
+    assert "ada reads the rules: More than half, by rule 114." in game.record_text()
+
+
+def test_an_amended_rule_can_take_a_new_number(tmp_path: Path) -> None:
+    from metanomicon.prose_nomic.clerk import ClerkStep
+    game = ProseGame.new(tmp_path / "game", ["ada", "bob"])
+    step = ClerkStep.model_validate({
+        "basis": "rule 108", "phase": "turn 1",
+        "rule_changes": [{"kind": "amend", "number": 206, "text": "Scoring is now different.",
+                          "new_number": 301}]})
+    assert game.problems(step) == []
+    game.apply(step)
+    by_number = {r["number"]: r for r in game.state["rules"]}
+    assert 206 not in by_number and by_number[301]["text"] == "Scoring is now different."
+    assert by_number[301]["mutable"]
+    assert "amended rule 206 (now rule 301)" in game.adopted_this_turn()
+    # a number in use, or on the wrong kind of change, is refused and skipped
+    clash = ClerkStep.model_validate({
+        "basis": "x", "phase": "turn 1",
+        "rule_changes": [{"kind": "amend", "number": 301, "text": "Again.", "new_number": 101},
+                         {"kind": "repeal", "number": 202, "new_number": 302}]})
+    assert len(game.problems(clash)) == 2
+    game.apply(clash)
+    by_number = {r["number"]: r for r in game.state["rules"]}
+    assert by_number[301]["text"] == "Scoring is now different." and 202 in by_number
+
+
+CREDIT_ERROR = ("Invalid Anthropic request: 400 Your credit balance is too low to access the "
+                "Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.")
+
+
+def test_an_account_error_stops_the_game_and_leaves_the_request_open(tmp_path: Path) -> None:
+    from metanomicon.common.llm import ServiceUnavailable
+
+    def no_credit(config: AgentConfig) -> Any:
+        try:
+            raise RuntimeError(CREDIT_ERROR)
+        except RuntimeError as e:  # as the client raises it: wrapped
+            raise ValueError("Invalid request") from e
+
+    game = ProseGame.new(tmp_path / "game", ["ada", "bob"], max_turns=1)
+    ada = ProseAgentSeat("ada", AgentConfig(character="player"), no_credit, output=lambda line: None)
+    request = {"seat": "ada", "kind": "action", "text": "Your turn.", "turn": 1}
+    with pytest.raises(ServiceUnavailable):
+        ada.respond(request, game)
+
+    # in a game: the step's request stays open and nothing is put on the record for ada
+    steps = [{"basis": "start", "phase": "turn 1, waiting for ada", "current_player": "ada",
+              "requests": [{"seat": "ada", "kind": "action", "text": "Your turn."}]}]
+    seats = {"ada": ada, "bob": ScriptedProseSeat("bob")}
+    with pytest.raises(ServiceUnavailable):
+        play(game, clerk_with(steps, []), seats, output=lambda line: None)
+    saved = json.loads((game.directory / "state.json").read_text())
+    assert [r["seat"] for r in saved["outstanding"]] == ["ada"]
+    assert "ada (action)" not in game.record_text()
+
+
+def test_other_seat_failures_still_give_the_default_answer(tmp_path: Path) -> None:
+    def broken(config: AgentConfig) -> Any:
+        raise RuntimeError("connection reset")
+    game = ProseGame.new(tmp_path / "game", ["ada", "bob"])
+    ada = ProseAgentSeat("ada", AgentConfig(character="player"), broken, output=lambda line: None)
+    answer = ada.respond({"seat": "ada", "kind": "vote", "text": "Vote.", "turn": 1}, game)
+    assert answer == {"reply": "against", "dispute": ""}
+
+
+def test_an_account_error_stops_the_clerk_at_once(tmp_path: Path) -> None:
+    from metanomicon.common.llm import ServiceUnavailable
+
+    def no_credit(config: Any) -> Any:
+        raise RuntimeError(CREDIT_ERROR)
+    game = ProseGame.new(tmp_path / "game", ["ada", "bob"])
+    clerk = Clerk(client_factory=no_credit, output=lambda line: None)
+    with pytest.raises(ServiceUnavailable):
+        clerk.step(game, [], [])
+
+
+def test_is_account_error() -> None:
+    from metanomicon.common.llm import is_account_error
+    assert is_account_error(RuntimeError(CREDIT_ERROR))
+    assert is_account_error(RuntimeError("401 authentication_error: invalid x-api-key"))
+    assert not is_account_error(RuntimeError("timed out"))
+    assert not is_account_error(TimeoutError())

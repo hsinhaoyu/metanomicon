@@ -8,11 +8,12 @@ from .clerk import Clerk
 from .game import ProseGame
 from .seats import ProseSeat, parse_message
 
-# Answers to these kinds go on the public record as given (rules 202-205, 208).
+# Answers to these kinds go on the public record as given.
 PUBLIC_KINDS = {"action": "{seat} (action): {reply}",
                 "debate": "{seat} speaks: {reply}",
                 "vote": "{seat} votes: {reply}",
-                "judgment": "{seat}, as Judge: {reply}"}
+                "judgment": "{seat}, as Judge: {reply}",
+                "reading": "{seat} reads the rules: {reply}"}
 
 
 def play(game: ProseGame, clerk: Clerk, seats: dict[str, ProseSeat],

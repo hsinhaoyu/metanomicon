@@ -64,7 +64,7 @@ it; the record shows who wrote to whom, but not what.
 
 204. Then each player may speak once about the proposal, in seat order
 starting with the player after the proposer and ending with the
-proposer. A speech is at most 150 words.
+proposer. A speech is at most 80 words.
 
 205. Then every player votes for or against the proposal at the same
 time, each giving a one-sentence reason. A change to a mutable rule, or a

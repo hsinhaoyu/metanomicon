@@ -31,8 +31,8 @@ from .code_nomic.agents import AgentSeat
 from .code_nomic.host import Host
 from .code_nomic.seats import HumanSeat, ScriptedSeat, Seat
 from .code_nomic.table import play
-from .common.llm import DEFAULT_MODEL, AgentConfig
-from .common.paths import project_home
+from .common.llm import DEFAULT_MODEL, AgentConfig, ServiceUnavailable
+from .common.paths import code_nomic_home, project_home, prose_nomic_home, ruleset_path
 
 if TYPE_CHECKING:
     from .prose_nomic import ProseSeat
@@ -70,6 +70,10 @@ def save_setup(directory: str | Path, specs: list[str], args: argparse.Namespace
     so the game can be resumed and read later without the command line."""
     setup = {"seats": seat_specs(specs, args),
              "options": {key: getattr(args, key) for key in OPTION_DEFAULTS}}
+    # the starting rules are chosen once, by new; resume keeps what was saved
+    rules = getattr(args, "rules", None) or (load_setup(directory) or {}).get("rules")
+    if rules:
+        setup["rules"] = rules
     # the host may not have made the folder yet; it accepts one that exists
     Path(directory).mkdir(parents=True, exist_ok=True)
     (Path(directory) / SETUP_FILE).write_text(json.dumps(setup, indent=2) + "\n", encoding="utf-8")
@@ -172,6 +176,14 @@ def make_prose_seat(name: str, kind: str, args: argparse.Namespace) -> "ProseSea
     raise SystemExit(f"unknown seat kind {kind!r} (human, passer, supporter, agent:CHARACTER[@MODEL])")
 
 
+def stopped_by_api(error: ServiceUnavailable, game: str, directory: str) -> None:
+    """The model API refused every request (credit, key or permission): the
+    request waiting for an answer stays open, to be asked again on resume."""
+    print(f"\nStopped: the model API refused the request ({error}).\n"
+          "Check the account's credit and API key, then resume with: "
+          f"metanomicon {game} resume {directory}", file=sys.stderr)
+
+
 def prose_main(args: argparse.Namespace) -> None:
     from .prose_nomic import Clerk, ClerkConfig, ProseGame, initial_rules, play as play_prose, with_target
 
@@ -190,11 +202,18 @@ def prose_main(args: argparse.Namespace) -> None:
         raise SystemExit("the Clerk needs ANTHROPIC_API_KEY, in the environment or in "
                          f"{project_home() / '.env'}")
     if args.action == "new":
-        rules = initial_rules()
+        rules_file = ruleset_path(prose_nomic_home(), args.rules, "initial-rules.md", ".md")
+        try:
+            rules = initial_rules(rules_file)
+        except ValueError as e:
+            raise SystemExit(str(e))
         if args.target is not None:
             if args.target < 1:
                 raise SystemExit("--target must be at least 1")
-            rules = with_target(rules, args.target)
+            try:
+                rules = with_target(rules, args.target)
+            except ValueError as e:
+                raise SystemExit(str(e))
         game = ProseGame.new(args.directory, list(seats), max_turns=args.max_turns, rules=rules)
     else:
         game = ProseGame.load(args.directory)
@@ -207,6 +226,9 @@ def prose_main(args: argparse.Namespace) -> None:
     except KeyboardInterrupt:
         print("\nStopped. Resume with: metanomicon prose resume", args.directory, file=sys.stderr)
         result = None
+    except ServiceUnavailable as e:
+        stopped_by_api(e, "prose", args.directory)
+        result = None
     if result is None:
         print("The game is saved and can be resumed.", file=sys.stderr)
 
@@ -217,6 +239,8 @@ def main(argv: list[str] | None = None) -> None:
     sub = parser.add_subparsers(dest="command", required=True)
     seat_help = "NAME=KIND, in seat order; KIND is human, passer, supporter or agent:CHARACTER[@MODEL]"
     resume_help = "; default: the seats the game was saved with"
+    rules_help = ("starting rules: standard (the default), the name of a file in the game's "
+                  "rulesets/ folder, or the path of a rules file")
 
     code = sub.add_parser("code", help="Code Nomic: rules are Scheme programs, run by the engine")
     code_sub = code.add_subparsers(dest="action", required=True)
@@ -228,6 +252,7 @@ def main(argv: list[str] | None = None) -> None:
     new.add_argument("--no-messages", action="store_true",
                      help="no private messages: starts the game with message-length 0")
     new.add_argument("--show-records", action="store_true")
+    new.add_argument("--rules", help=rules_help)
     add_agent_options(new)
     resume = code_sub.add_parser("resume", help="resume a saved Code Nomic game")
     resume.add_argument("directory")
@@ -247,6 +272,7 @@ def main(argv: list[str] | None = None) -> None:
             p.add_argument("--max-turns", type=int)
             p.add_argument("--target", type=int,
                            help="points to win, written into rule 207 (default: the rules' 20)")
+            p.add_argument("--rules", help=rules_help)
         p.add_argument("--clerk-model", default="claude-opus-5-5", help="model for the Clerk")
         add_agent_options(p)
 
@@ -271,7 +297,8 @@ def code_main(args: argparse.Namespace) -> None:
         raise SystemExit("a game needs at least two seats")
 
     if args.action == "new":
-        host = Host.new_game(args.directory, list(seats), seed=args.seed,
+        rules_file = ruleset_path(code_nomic_home(), args.rules, "initial-rules.scm", ".scm")
+        host = Host.new_game(args.directory, list(seats), seed=args.seed, rules=rules_file,
                              max_turns=args.max_turns,
                              message_length=0 if args.no_messages else None)
     else:
@@ -281,6 +308,9 @@ def code_main(args: argparse.Namespace) -> None:
         result = play(host, seats, show_records=args.show_records)
     except KeyboardInterrupt:
         print("\nStopped. Resume with: metanomicon code resume", args.directory, file=sys.stderr)
+        result = None
+    except ServiceUnavailable as e:
+        stopped_by_api(e, "code", args.directory)
         result = None
     finally:
         host.close()

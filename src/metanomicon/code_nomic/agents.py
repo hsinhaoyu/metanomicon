@@ -22,7 +22,7 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, ValidationError
 
-from ..common.llm import AgentConfig, clip, make_client, usage
+from ..common.llm import AgentConfig, ServiceUnavailable, clip, is_account_error, make_client, usage
 from ..common.memory import AgentFiles
 from ..common.paths import code_nomic_home
 from ..common.prompts import load_instructions as load_prompts
@@ -318,8 +318,10 @@ class AgentSeat(Seat):
         try:
             answer = asyncio.run(asyncio.wait_for(
                 self._answer(request, host), timeout=self.config.time_limit + 120))
-        except Exception as e:  # any failure counts as passing or abstaining
+        except Exception as e:  # any failure counts as passing or abstaining...
             self.log("failure", error=f"{type(e).__name__}: {e}")
+            if is_account_error(e):  # ...except one that stops every seat
+                raise ServiceUnavailable(f"{self.name}: {type(e).__name__}: {e}") from e
             self.output(f"   {self.name} failed ({type(e).__name__}: {clip(str(e), 200)}); "
                         f"answering {fallback}")
             return fallback

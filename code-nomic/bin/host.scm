@@ -1,7 +1,7 @@
 ;; The Metanomicon host: the fixed level that runs a game.
 ;;
 ;; Usage:
-;;   chibi-scheme -I lib bin/host.scm new DIR SEAT... [--seed N] [--max-turns N] [--message-length N]
+;;   chibi-scheme -I lib bin/host.scm new DIR SEAT... [--seed N] [--max-turns N] [--message-length N] [--rules FILE]
 ;;                                                   [--fuel N] [--memory N]
 ;;   chibi-scheme -I lib bin/host.scm resume DIR
 ;;
@@ -338,6 +338,10 @@
   (let ((m (member name args)))
     (if (and m (pair? (cdr m))) (string->number (cadr m)) default)))
 
+(define (string-option args name default)
+  (let ((m (member name args)))
+    (if (and m (pair? (cdr m))) (cadr m) default)))
+
 ;; Changes the starting value of one variable in the rules file's entries
 ;; (value #f: leave it as written).
 (define (set-start-variable entries name value)
@@ -384,8 +388,10 @@
     (let* ((state (initial-state seats (option args "--seed" 48151623) (prelude-source)
                                  (set-start-variable
                                   (load-rules-file
-                                   (read-text-file (string-append (code-nomic-home)
-                                                                  "/initial-rules.scm")))
+                                   (read-text-file
+                                    (string-option args "--rules"
+                                                   (string-append (code-nomic-home)
+                                                                  "/initial-rules.scm"))))
                                   'message-length (option args "--message-length" #f))))
            (d (make-driver state)))
       (set! meta (list (cons 'seats seats)

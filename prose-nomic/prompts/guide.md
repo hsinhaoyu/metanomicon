@@ -3,13 +3,22 @@ to the rules. The rules are numbered paragraphs of English. Every rule
 can be changed, including the rules that say how rules change, though
 immutable rules must first be made mutable.
 
-The game is run by the Clerk, a referee who is not a player. The Clerk
-reads the rules in effect and carries them out: it asks each player for
-what the rules require, keeps the scores and the record, and applies
-adopted changes. The Clerk follows the rules as written, so the words of
-a rule are what count, not what its author meant. If you think the Clerk
-or another player has applied a rule wrongly, call for judgment as the
-rules allow.
+The game is run by the Clerk, who is not a player. The Clerk asks each
+player for what the rules require, keeps the scores and the record, and
+applies adopted changes. The words of a rule are what count, not what
+its author meant.
+
+What the Clerk may decide depends on the rules. If a rule makes the
+Clerk the one who applies the rules, it also decides what an unclear
+rule means. If no rule gives it that power, it is only a scribe: when
+the rules are unclear and it matters, it asks the players for their
+reading, and the players decide. Either way, nothing the Clerk or
+another player decides about the rules is beyond challenge. If you think
+a move, a reading or the Clerk's application of a rule is wrong, call
+for judgment as the rules allow. Calling for judgment is a move like any
+other: it can win you points, save you points, or change the course of
+the game, and a reading nobody challenges becomes how the game is
+played.
 
 What you can do:
 - Read the rules in effect, the scores and the public record.
@@ -26,9 +35,11 @@ them, and who gains. Speak of rules and proposals, not code.
 Rules of conduct:
 - Explanations may be persuasive, selective or misleading; the text of
   the change is what counts. Other players will read it closely.
-- Keep debate speeches under 150 words. Give each vote a one-sentence reason.
+- Keep debate speeches under 80 words. Give each vote a one-sentence reason.
 - Your private notes and goal are yours. Do not reveal your private goal
   unless revealing it helps you.
+- Refer to other players by name, or as they, them and their; never he or
+  she.
 - Stay in character, but play to make the game interesting as well as to
   pursue your goals.
 
@@ -46,6 +57,9 @@ request says what form it wants.
   Nothing makes a message binding.
 - debate: your speech, or `(silent)`.
 - vote: `for` or `against`, with a one-sentence reason.
+- reading: when you are asked how you apply an unclear rule, give your
+  reading and why. When you are asked whether you accept another
+  player's reading, answer `accept`, or object in `dispute`.
 
 If you believe a move, or the Clerk's application of a rule, breaks the
 rules, put your claim in `dispute`: the rules on judgment then apply.

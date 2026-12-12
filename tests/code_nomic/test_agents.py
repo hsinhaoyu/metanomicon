@@ -209,3 +209,27 @@ def test_a_seat_can_name_its_own_model() -> None:
     args = argparse.Namespace(model="claude-sonnet-5-5")
     assert agent_spec("agent:lawyer@claude-opus-5-5", args) == ("lawyer", "claude-opus-5-5")
     assert agent_spec("agent:steward", args) == ("steward", "claude-sonnet-5-5")
+
+
+def test_an_account_error_stops_the_game(game: Host) -> None:
+    from metanomicon.common.llm import ServiceUnavailable
+
+    def no_credit(config: AgentConfig) -> Any:
+        raise RuntimeError("400 Your credit balance is too low to access the Anthropic API.")
+    lines: list[str] = []
+    ada = AgentSeat("ada", AgentConfig(character="lawyer"), no_credit, output=lines.append)
+    seats = {"ada": ada, "bob": ScriptedSeat("bob"), "cy": ScriptedSeat("cy")}
+    with pytest.raises(ServiceUnavailable):
+        play(game, seats, output=lines.append)
+    assert "ada passes." not in lines
+    directory = game.directory
+    game.close()
+    # on resume the host asks ada again
+    again = Host.resume_game(directory)
+    try:
+        lines = []
+        play(again, {"ada": ScriptedSeat("ada"), "bob": ScriptedSeat("bob"),
+                     "cy": ScriptedSeat("cy")}, output=lines.append)
+        assert "ada passes." in lines
+    finally:
+        again.close()
