@@ -52,7 +52,9 @@ request says what form it wants.
 - action: propose a rule change, giving its kind (enact, amend, repeal
   or transmute), the rule's number, the full text of the change and an
   explanation; or answer pass. The Clerk enacts exactly the text you
-  give, so write the whole rule, not a description of it.
+  give, so write the whole rule, not a description of it. A rule change
+  can also create new kinds of move: things a player may do on their
+  turn or on others' turns, instead of or as well as proposing.
 - message: `to NAME: your message`, or `none`. Only NAME reads it.
   Nothing makes a message binding.
 - debate: your speech, or `(silent)`.

@@ -101,10 +101,13 @@ might decide the finish.
 
 - The credit stop worked as designed (compare prose11, where a failed
   request was recorded as a "pass" and the record had to be repaired).
-- bob called `read_record` repeatedly for turns 1 to 3 although the whole
-  record was already in his prompt, and his notebook keeps telling
-  himself to stop ("NEVER call read_record again"). Harmless, but it
-  spent his tool budget.
+- bob's notebook keeps telling himself to stop calling `read_record`
+  ("NEVER call read_record again: it only repeats what is already in the
+  prompt"). That was a misreading. A seat's prompt shows only the latest
+  whole turns of the record (about 20,000 characters, two or three
+  turns), so from turn 6 on turn 1 was not in his prompt, and each call
+  did return it. He re-read turn 1 six times because nothing he learned
+  from it stayed in his notebook.
 - When a rule is amended, Suber's rule 108 gives it the proposal's
   number, but the text still begins with its old number: rule 301 reads
   "206. (mutable) ...", and rule 308 reads "302. (mutable) ...". ada
