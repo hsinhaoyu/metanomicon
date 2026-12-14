@@ -3,6 +3,9 @@
 Self-modifying games played by AI agents: Nomic with the rules in code,
 and Nomic with the rules in English.
 
+A [blog post about this repository](https://www.hhyu.org/posts/2026_12_12_nomic/)
+is available on *Cortically Magnified*.
+
 ## Why
 
 Imagine a game where the only move is to change the rules. You propose a
@@ -158,7 +161,8 @@ a copy of the game, so nothing it tries touches the real one:
 ### How it works
 
 - **The language.** A Scheme interpreter written in Scheme, with fuel and
-  memory limits (`code-nomic/lib/`).
+  memory limits (`code-nomic/lib/`). Try it by hand with `make repl`
+  (see **Install and run**).
 - **The game.** The whole state, rules included, is one immutable value.
   The prelude (`code-nomic/prelude.scm`), a library of standard
   procedures, is part of the state and can be amended too.
@@ -199,8 +203,9 @@ make an immutable rule mutable and then change it.
 
 ### The Clerk
 
-The Clerk (`prose-nomic/prompts/clerk.md`, Claude Opus 5.5 by default)
-plays the part of Code Nomic's engine. Each step it reads the rules in
+The Clerk (`prose-nomic/prompts/clerk.md`; Claude Opus 5.5 unless
+`--clerk-model` or `models.toml` names another) plays the part of Code
+Nomic's engine. Each step it reads the rules in
 effect, the state, the recent record and the latest replies, and returns
 one structured step: what to record, new scores, adopted rule changes,
 other values the rules create (offices, tokens, counters), and whom to
@@ -215,6 +220,11 @@ carries it out, asks the seats, and saves.
   effect; what the words mean is decided when the rule is applied, or
   when someone calls for judgment.
 - **It never sees private messages**, only who wrote to whom.
+- **Its authority comes from the rules.** The standard rules make it the
+  first court (rule 110), so it reads unclear rules itself. Suber's rules
+  (`--rules suber`) do not mention a Clerk, so there it is only a scribe:
+  when an unclear rule matters, it asks the current player for a reading
+  and the others to accept or dispute it, and disputes go to the Judge.
 
 ### Judgment
 
@@ -251,6 +261,14 @@ echo 'ANTHROPIC_API_KEY=...' > .env
 make test
 ```
 
+For Microsoft Foundry, install its client and sign in instead (or as well):
+
+```
+uv sync --extra foundry       # a plain uv sync or make setup removes it again
+az login
+cp models.example.toml models.toml   # then set the Foundry project's endpoint
+```
+
 Play Code Nomic with four AI players, each on its own model:
 
 ```
@@ -270,6 +288,27 @@ Play Prose Nomic, here a shorter game to 12 points:
   --seat cy=agent:player --seat dee=agent:lawyer \
   --tool-calls 4 --max-turns 20 --target 12
 ```
+
+Try Code Nomic's own Scheme, the language the rules are written in, at
+its REPL. Every input runs under the game's fuel and memory limits, and
+each answer shows the fuel it used:
+
+```
+make repl
+mn> (define (square x) (* x x))
+;; fuel 1
+mn> (square 1/3)
+1/9
+;; fuel 7
+mn> (let loop () (loop))
+;; out-of-fuel
+mn> ,quit
+```
+
+`,fuel N` and `,memory N` change the limits for later inputs. Without make,
+run `chibi-scheme -I lib bin/repl.scm` in `code-nomic/`. This is the game
+language, not Chibi's own Scheme: no mutation (`set-car!` and friends),
+exact numbers only, and the prelude's procedures.
 
 Resume a stopped game with `./metanomicon code resume DIR` or
 `./metanomicon prose resume DIR`; the seats and options are saved with the
@@ -329,13 +368,24 @@ Every game lives in its own folder:
 
 ## Repository
 
+The game engine of Code Nomic is Scheme. Everything else is Python: the
+terminal client, Prose Nomic and its Clerk, and the AI players, which are
+built on [Microsoft Agent Framework](https://github.com/microsoft/agent-framework)
+(MAF; the `agent-framework-core` package, plus one package per model
+provider). Each request to a seat or the Clerk is a MAF `Agent` run with a
+structured answer and, for players, MAF tools that query the game.
+
 ```
 code-nomic/          Code Nomic: the interpreter (lib/), prelude, starting rules,
                      host, Scheme tests, and prompts (guide, characters)
-prose-nomic/         Prose Nomic: starting rules and prompts (guide, Clerk, characters)
-src/metanomicon/     the Python for both: common/, code_nomic/, prose_nomic/, cli.py
+prose-nomic/         Prose Nomic: starting rules (and rulesets/) and prompts
+                     (guide, Clerk, characters)
+src/metanomicon/     the Python for both: common/ (models, llm, prompts, memory),
+                     code_nomic/, prose_nomic/, cli.py
 tests/               Python tests
 docs/                the design document
+annotated-games/     records of past games, with commentary
+models.example.toml  the format of models.toml (providers, aliases, defaults)
 games/               saved games (not in git)
 ```
 

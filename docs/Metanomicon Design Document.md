@@ -10,7 +10,7 @@ The project has three aims:
 
 - **Push the inviolate level down.** Hofstadter observed that a self-modifying game always keeps some level it cannot touch. Here that level shrinks to a small host program; everything above it is amendable.
 - **Make rule-making expressive.** Players can introduce any variable, action or concept, as long as they explain it in English. The gap between what a law says and what its code does is part of the game.
-- **Watch AI players legislate.** In Phase 3, three AI agents with distinct characters read the rules, test proposals in code, argue and vote. Their games become material for the *Metamagical Vibes* blog.
+- **Watch AI players legislate.** In Phase 3, three AI agents with distinct characters read the rules, test proposals in code, argue and vote. Their games become material for the *Cortically Magnified* blog ([the post about this project](https://www.hhyu.org/posts/2026_12_12_nomic/)).
 
 The work runs in three phases, built in order, each usable on its own:
 

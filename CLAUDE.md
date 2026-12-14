@@ -135,7 +135,9 @@ never to `record.scm`, which every agent reads.
 ## Decisions the user made
 
 - Name: Metanomicon (the project). The games: Code Nomic and Prose Nomic,
-  folders `code-nomic/` and `prose-nomic/`. Blog: *Metamagical Vibes*.
+  folders `code-nomic/` and `prose-nomic/`. Blog: *Cortically Magnified*;
+  the post about this repository is https://www.hhyu.org/posts/2026_12_12_nomic/
+  (linked from the README).
 - Characters are not shared between the games: each has its own folder.
 - Three phases, built in order: language, game for humans, game for AI.
 - Code Nomic's game (engine, laws, host) is Scheme on Chibi-Scheme. Everything
