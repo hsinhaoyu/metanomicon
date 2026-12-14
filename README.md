@@ -241,7 +241,8 @@ steps in a row stop the game, which can then be resumed.
 ## Install and run
 
 Requires [Chibi-Scheme](https://github.com/ashinn/chibi-scheme) (for
-Code Nomic), [uv](https://docs.astral.sh/uv/) and an Anthropic API key.
+Code Nomic), [uv](https://docs.astral.sh/uv/) and access to a model
+provider: an Anthropic API key, or Microsoft Foundry (see **Models** below).
 
 ```
 brew install chibi-scheme uv
@@ -278,8 +279,26 @@ game, in `seats.json`.
 terminal), `passer` (always passes, votes no), `supporter` (always passes,
 votes yes) or `agent:CHARACTER`, optionally `@MODEL`.
 
+**Models.** A model is named `PROVIDER/MODEL`, such as
+`anthropic/claude-opus-5-5` or `foundry/gpt-5.2`; a bare `claude-...` name
+means Anthropic's API. Two providers are built in:
+
+- `anthropic`: needs `ANTHROPIC_API_KEY` in the environment or `.env`.
+- `foundry` (Microsoft Foundry): run `uv sync --extra foundry` first.
+  Claude models go through Foundry's Anthropic API, so prompt caching
+  works; any other model in the project (GPT, DeepSeek, Llama, Mistral,
+  Grok, ...) goes through the project's OpenAI-compatible API, named by its
+  deployment name. Sign in with `az login`.
+
+Copy `models.example.toml` to `models.toml` (gitignored) to set each
+provider's endpoint, short names such as `gpt = "foundry/gpt-5.2"`, and the
+default models for seats and the Clerk. Keys stay in `.env`. A game checks
+that every model it uses is set up before it starts, and saves each seat's
+model as `PROVIDER/MODEL` in `seats.json`. To support another service, add a
+`ProviderKind` to `src/metanomicon/common/models.py`.
+
 **Options for both games.** `--model` (agents without their own model;
-default Claude Sonnet 5.5), `--tool-calls` (per request, default 12),
+default: `models.toml`'s, else Claude Sonnet 5.5), `--tool-calls` (per request, default 12),
 `--time-limit` (seconds per request, default 300), `--max-tokens`
 (longest answer, default 8000), `--max-turns`.
 `--rules` (on `new`: the starting rules; `standard` is the game's own
@@ -292,7 +311,8 @@ mention dice).
 messages off), `--show-records`.
 
 **Prose Nomic only.** `--target N` (points to win, written into rule
-207), `--clerk-model` (default Claude Opus 5.5).
+207), `--clerk-model` (default: `models.toml`'s, else Claude Opus 5.5;
+saved with the game, so resume keeps it).
 
 ## What a game leaves behind
 

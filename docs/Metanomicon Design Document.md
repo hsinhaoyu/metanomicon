@@ -324,6 +324,8 @@ seats:
     model: <deployment name>
 ```
 
+*As built (Dec 15, 2026):* seats are still set on the command line; a model is named `PROVIDER/MODEL` (`anthropic/claude-sonnet-5-5`, `foundry/claude-sonnet-5-5`, `foundry/<deployment name>`), and a local, gitignored `models.toml` holds each provider's endpoint, aliases and default models. The `foundry` provider picks Foundry's Anthropic API for Claude models and the project's OpenAI Responses API for the rest.
+
 A client factory maps `provider` to the matching Agent Framework chat client. Credentials come from environment variables or a local `.env` file, never from the game. All three seats default to Claude through the Anthropic API. Moving a seat to Foundry, or to another model, changes only its configuration. Model names above are examples; use the current names from each provider when setting up.
 
 ### What agents can see and do
@@ -366,7 +368,7 @@ Middleware writes every prompt, tool call, tool result and reply to the record, 
 ### Phase 3 deliverables
 
 - [x] Orchestrator with host subprocess and JSON Lines adapter (the Phase 2 client with an `agent:CHARACTER` seat kind)
-- [ ] Client factory for Anthropic API, Claude on Foundry and other Foundry models (Anthropic API done)
+- [x] Client factory for Anthropic API, Claude on Foundry and other Foundry models (Dec 15, 2026: `common/models.py`, models named `PROVIDER/MODEL`, endpoints and aliases in a local `models.toml`; Foundry not yet tried against a live project)
 - [x] The five tools, backed by the host's simulate service
 - [x] Character prompts (now `code-nomic/prompts/characters/`): the Lawyer, the Steward and the Trickster, and since Dec 10, 2026 the Player, who only wants to win; seat configuration file not yet (seats are set on the command line)
 - [x] Logging and per-request budgets

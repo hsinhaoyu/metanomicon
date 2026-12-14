@@ -225,7 +225,7 @@ class ProseAgentSeat(ProseSeat):
                 run_structured(self.client_factory(self.config), self.instructions,
                                self.prompt(request, game), ProseAnswer, name=self.name,
                                tools=self.tools(), max_tokens=self.config.max_tokens,
-                               cache=self.config.cache_prompts and self.config.provider == "anthropic",
+                               cache=self.config.caching(),
                                check=check, log=self.log),
                 timeout=self.config.time_limit + 120))
         except Exception as e:  # any failure counts as the default answer...

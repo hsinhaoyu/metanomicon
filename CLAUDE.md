@@ -14,7 +14,8 @@ is in `docs/Metanomicon Design Document.md`; read it before changing anything.
   protocol, Python terminal client; 46 game tests, 22 client tests.
 - **Phase 3, AI players: in progress.** `agent:CHARACTER` seats built on
   Microsoft Agent Framework (`agent-framework-core` and
-  `agent-framework-anthropic`, pinned; never the `agent-framework`
+  `agent-framework-anthropic`, pinned, and the optional extra
+  `agent-framework-foundry`; never the `agent-framework`
   meta-package, which pulls in MCP, DevUI and ~20 integrations). Two live
   three-agent games played on Claude Sonnet 5.5 (`games/ai-game1`, 10 turns;
   `games/ai-game2`, Ada won on turn 25).
@@ -31,8 +32,15 @@ is in `docs/Metanomicon Design Document.md`; read it before changing anything.
   too predictable, so the characters were rewritten (goal and temperament
   only, no favourite moves, open private goals) and seats can now name
   their own model (`agent:lawyer@claude-opus-5-5`).
-- **Was next:** a four-seat game (`dee=agent:player`) with `--tool-calls 4`.
-  Then the Foundry client factory and a seat configuration file.
+- **Model providers (Dec 15):** `common/models.py` is a provider registry;
+  models are `PROVIDER/MODEL` (bare `claude-...` = Anthropic), aliases,
+  endpoints and default models in a local `models.toml` (gitignored; see
+  `models.example.toml`). Built in: `anthropic`, `foundry` (Claude via
+  `AnthropicFoundryClient`, keeps caching; others via `FoundryChatClient`,
+  `az login`). `agent-framework-foundry` is an optional extra
+  (`uv sync --extra foundry`). Foundry not yet tried on a live project.
+  Code Nomic's seat now uses `run_structured` too (log event `answer`, not
+  `reply`; it also gets the retry-without-tools on `content_filter`).
 - **Reorganised (Dec 11):** the two games are peers, `code-nomic/` and
   `prose-nomic/`, each with its own rules, `prompts/guide.md` and
   `prompts/characters/` (not shared between games; the five both have start
@@ -71,7 +79,8 @@ prose-nomic/           PROSE NOMIC: everything except its Python
                        logician
 src/metanomicon/       the Python (uv), one package
   cli.py               metanomicon code new|resume, metanomicon prose new|resume
-  common/              paths, llm (AgentConfig, make_client, run_structured, clip),
+  common/              paths, models (providers: PROVIDER/MODEL, models.toml),
+                       llm (AgentConfig, make_client, run_structured, clip),
                        prompts (guide + character), memory (notebook, messages, log)
   code_nomic/          host.py, seats.py, table.py, agents.py (AI seats: tools, record digest, checks)
   prose_nomic/         game state, Clerk, seats, loop
@@ -111,8 +120,12 @@ assumes rule 105's delayed effect any more.
 `code new --no-messages` starts a game with `message-length` 0: no private messages,
 the debate follows the proposal directly.
 Seat kinds: `human`, `passer` (passes, votes no), `supporter` (passes, votes yes),
-`agent:CHARACTER[@MODEL]` (needs `ANTHROPIC_API_KEY` in the environment or in `.env` at
-the root, which is gitignored; options `--model`, `--tool-calls`, `--time-limit`).
+`agent:CHARACTER[@MODEL]` (MODEL is `PROVIDER/MODEL` or an alias from `models.toml`;
+keys such as `ANTHROPIC_API_KEY` go in the environment or in `.env` at the root, which is
+gitignored; options `--model`, `--tool-calls`, `--time-limit`). The CLI checks every
+model's setup (`missing_setup`) before a game starts. Prompt caching is sent only when
+`AgentConfig.caching()` says the provider has it. Tests point `METANOMICON_MODELS` at an
+empty file (`tests/conftest.py`), so a developer's `models.toml` never affects them.
 `seats.json` in the game folder records each seat's kind, character and model
 and the agent options; `resume` uses it unless `--seat` is given (and rewrites it).
 An agent's notebook, received messages and log go to `agents/` in the game

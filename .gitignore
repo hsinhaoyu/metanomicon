@@ -4,3 +4,4 @@ __pycache__/
 games/
 .env
 .DS_Store
+models.toml

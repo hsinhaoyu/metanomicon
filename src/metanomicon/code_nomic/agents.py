@@ -20,9 +20,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field
 
-from ..common.llm import AgentConfig, ServiceUnavailable, clip, is_account_error, make_client, usage
+from ..common.llm import AgentConfig, ServiceUnavailable, clip, is_account_error, make_client, run_structured
 from ..common.memory import AgentFiles
 from ..common.paths import code_nomic_home
 from ..common.prompts import load_instructions as load_prompts
@@ -36,6 +36,7 @@ SIMULATE_STEPS_MAX = 10      # the host allows 50; slow rules make that minutes
 class Answer(BaseModel):
     """What the agent returns for every request."""
 
+    model_config = ConfigDict(extra="forbid")
     reply: str = Field(description="Your answer to the request, as Scheme text.")
     note: str = Field(default="", description=(
         "A private note to your future self, added to your notebook. "
@@ -332,61 +333,27 @@ class AgentSeat(Seat):
         return answer.reply.strip()
 
     async def _answer(self, request: dict, host: Host) -> Answer | None:
-        from agent_framework import Agent
+        kind = request["kind"]
 
-        caching = self.config.cache_prompts and self.config.provider == "anthropic"
-        # With caching, the system prompt is one block marked for caching:
-        # it is the same for every request, so later requests reuse it. The
-        # top-level cache_control also caches each request's conversation
-        # as it grows, so each model call in the tool loop reuses the last.
-        instructions: Any = ([{"type": "text", "text": self.instructions,
-                               "cache_control": {"type": "ephemeral"}}]
-                             if caching else self.instructions)
-        agent = Agent(self.client_factory(self.config), instructions,
-                      name=self.name, tools=self.tools())
-        session = agent.create_session()
-        options: dict[str, Any] = {"response_format": Answer,
-                                   "max_tokens": self.config.max_tokens}
-        if caching:
-            options["cache_control"] = {"type": "ephemeral"}
-        message = self.prompt(request, host)
-        self.log("prompt", instructions=self.instructions, prompt=message)
-        for attempt in (1, 2):
-            response = await agent.run(message, session=session, options=options)
-            answer, problem = self._read_answer(response)
-            if answer is not None and request["kind"] == "debate":
+        def check(answer: Answer) -> str | None:
+            # models often forget to quote speeches and messages: tidy first
+            if kind == "debate":
                 answer.reply = as_speech(answer.reply)
-            if answer is not None and request["kind"] == "message":
+            if kind == "message":
                 answer.reply = as_message(answer.reply)
-            if answer is not None:
-                problem = reply_problem(answer.reply, request["kind"], request.get("body", ""), host)
-            self.log("reply", attempt=attempt, text=response.text, problem=problem,
-                     usage=usage(response))
-            if problem is None and answer is not None:
-                self.output(f"   {self.name} → {clip(answer.reply.strip(), 300)}")
-                return answer
-            self.output(f"   {self.name}'s reply was unusable: {problem}")
-            message = (f"Your reply could not be used: {problem}. "
-                       "Answer the same request again.")
-        self.output(f"   {self.name} gives up; answering {DEFAULT_REPLIES.get(request['kind'], '#f')}")
-        return None
+            return reply_problem(answer.reply, kind, request.get("body", ""), host)
 
-    @staticmethod
-    def _read_answer(response: Any) -> tuple[Answer | None, str | None]:
-        try:
-            value = response.value
-        except (ValidationError, ValueError) as e:
-            value = None
-            error = str(e)
+        def log(event: str, **fields: Any) -> None:
+            self.log(event, **fields)
+            if event == "answer" and fields.get("problem"):
+                self.output(f"   {self.name}'s reply was unusable: {fields['problem']}")
+
+        answer = await run_structured(
+            self.client_factory(self.config), self.instructions, self.prompt(request, host), Answer,
+            name=self.name, tools=self.tools(), max_tokens=self.config.max_tokens,
+            cache=self.config.caching(), log_instructions=True, check=check, log=log)
+        if answer is None:
+            self.output(f"   {self.name} gives up; answering {DEFAULT_REPLIES.get(kind, '#f')}")
         else:
-            error = "no answer"
-        if isinstance(value, Answer):
-            return value, None
-        # some providers return the JSON as plain text, perhaps fenced
-        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", (response.text or "").strip())
-        try:
-            return Answer.model_validate_json(text), None
-        except ValidationError:
-            return None, ('answer with a JSON object {"reply": "...", "note": "..."}; '
-                          + clip(error, 300))
-
+            self.output(f"   {self.name} → {clip(answer.reply.strip(), 300)}")
+        return answer

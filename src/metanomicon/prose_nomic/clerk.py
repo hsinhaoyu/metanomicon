@@ -14,17 +14,18 @@ import random
 import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..common.llm import AgentConfig, ServiceUnavailable, is_account_error, make_client, run_structured
+from ..common.models import BUILTIN_DEFAULTS, default_model
 from ..common.paths import prose_nomic_home
 from .game import ProseGame
 
 CLERK_FILE = "prompts/clerk.md"
-DEFAULT_CLERK_MODEL = "claude-opus-5-5"
+DEFAULT_CLERK_MODEL = BUILTIN_DEFAULTS["clerk"]   # when models.toml names no default
 RECORD_LIMIT = 16_000
 DICE = 6  # throws offered per step, when the rules mention dice
 _DICE_WORDS = re.compile(r"\b(die|dice)\b", re.I)
@@ -83,16 +84,21 @@ class ClerkStep(BaseModel):
 
 @dataclass
 class ClerkConfig:
-    model: str = DEFAULT_CLERK_MODEL
-    provider: str = "anthropic"
+    # PROVIDER/MODEL, an alias or a bare claude-... name: see common/models.py
+    model: str = field(default_factory=lambda: default_model("clerk"))
     max_tokens: int = 16_000
     time_limit: float = 600.0
     cache_prompts: bool = True
 
 
+    def agent_config(self) -> AgentConfig:
+        return AgentConfig(character="clerk", model=self.model, max_tool_calls=0,
+                           time_limit=self.time_limit, max_tokens=self.max_tokens,
+                           cache_prompts=self.cache_prompts)
+
+
 def clerk_client(config: ClerkConfig) -> Any:
-    return make_client(AgentConfig(character="clerk", model=config.model, provider=config.provider,
-                                   max_tool_calls=0, time_limit=config.time_limit))
+    return make_client(config.agent_config())
 
 
 def format_replies(replies: list[dict]) -> str:
@@ -158,7 +164,7 @@ class Clerk:
                 run_structured(self.client_factory(self.config), self.instructions,
                                self.prompt(game, replies, notes), ClerkStep, name="clerk",
                                max_tokens=self.config.max_tokens,
-                               cache=self.config.cache_prompts and self.config.provider == "anthropic",
+                               cache=self.config.agent_config().caching(),
                                check=check, log=self.log),
                 timeout=self.config.time_limit + 120))
         except Exception as e:  # recorded; the loop decides what to do

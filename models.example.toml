@@ -1,0 +1,38 @@
+# Copy to models.toml (gitignored) and edit. Everything here is optional:
+# with no models.toml, games use Anthropic's API with ANTHROPIC_API_KEY.
+#
+# A model is named PROVIDER/MODEL, e.g. anthropic/claude-opus-5-5 or
+# foundry/gpt-5.2, or by an alias below. A bare claude-... name means
+# anthropic/claude-....  Keys and secrets go in .env, never here.
+
+[defaults]
+model = "anthropic/claude-sonnet-5-5"   # agent seats without @MODEL or --model
+clerk = "anthropic/claude-opus-5-5"     # Prose Nomic's Clerk without --clerk-model
+
+[aliases]
+sonnet = "anthropic/claude-sonnet-5-5"
+opus = "anthropic/claude-opus-5-5"
+# gpt = "foundry/gpt-5.2"
+# foundry-opus = "foundry/claude-opus-5-5"
+
+# Built in, needs no entry: kind "anthropic", key ANTHROPIC_API_KEY.
+# [providers.anthropic]
+
+# Microsoft Foundry: install its client with  uv sync --extra foundry
+# Models are named by their deployment name in the Foundry project.
+# [providers.foundry]
+# kind = "foundry"
+# Non-Claude models (GPT, DeepSeek, Llama, Mistral, Grok, ...), through the
+# project's OpenAI Responses API. Or set FOUNDRY_PROJECT_ENDPOINT.
+# project_endpoint = "https://YOUR-RESOURCE.services.ai.azure.com/api/projects/YOUR-PROJECT"
+# Claude models, through Foundry's Anthropic API (prompt caching works).
+# Or set ANTHROPIC_FOUNDRY_RESOURCE; anthropic_base_url instead of resource
+# for a full URL. Key: ANTHROPIC_FOUNDRY_API_KEY, else Azure sign-in.
+# resource = "YOUR-RESOURCE"
+# Azure sign-in: "cli" (az login, the default) or "default" (DefaultAzureCredential).
+# auth = "cli"
+
+# A second provider of the same kind, e.g. another Foundry project:
+# [providers.lab]
+# kind = "foundry"
+# project_endpoint = "https://OTHER.services.ai.azure.com/api/projects/OTHER"

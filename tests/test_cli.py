@@ -29,7 +29,8 @@ def test_agent_seats_are_saved_with_their_model() -> None:
     resolve_options(args, {"tool_calls": 4})
     assert args.tool_calls == 4 and args.model == DEFAULT_MODEL
     specs = seat_specs(["ada=agent:player@claude-opus-5-5", "bob=agent:tinkerer", "cy=human"], args)
-    assert specs == [{"name": "ada", "kind": "agent:player@claude-opus-5-5"},
+    # saved as PROVIDER/MODEL, so the setup says which provider each seat used
+    assert specs == [{"name": "ada", "kind": "agent:player@anthropic/claude-opus-5-5"},
                      {"name": "bob", "kind": f"agent:tinkerer@{DEFAULT_MODEL}"},
                      {"name": "cy", "kind": "human"}]
 

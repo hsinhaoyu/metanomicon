@@ -84,7 +84,7 @@ def test_agent_proposes_after_using_tools(game: Host) -> None:
 
     log = [json.loads(line) for line in (folder / "log.jsonl").read_text().splitlines()]
     events = [entry["event"] for entry in log]
-    assert events.count("tool") == 3 and events.count("prompt") == 4 and events.count("reply") == 4
+    assert events.count("tool") == 3 and events.count("prompt") == 4 and events.count("answer") == 4
 
 
 def test_unusable_reply_gets_one_retry(game: Host) -> None:
@@ -98,7 +98,7 @@ def test_unusable_reply_gets_one_retry(game: Host) -> None:
                     output=lines.append)
     seats = {"ada": ada, "bob": ScriptedSeat("bob"), "cy": ScriptedSeat("cy")}
     play(game, seats, output=lines.append)
-    assert "Your reply could not be used: the game cannot read it" in texts(seen[1])
+    assert "Your answer could not be used: the game cannot read it" in texts(seen[1])
     assert "ada passes." in lines
     assert any("gives up; answering pass" in line for line in lines)
 
@@ -207,8 +207,9 @@ def test_a_seat_can_name_its_own_model() -> None:
     import argparse
     from metanomicon.cli import agent_spec
     args = argparse.Namespace(model="claude-sonnet-5-5")
-    assert agent_spec("agent:lawyer@claude-opus-5-5", args) == ("lawyer", "claude-opus-5-5")
-    assert agent_spec("agent:steward", args) == ("steward", "claude-sonnet-5-5")
+    assert agent_spec("agent:lawyer@claude-opus-5-5", args) == ("lawyer", "anthropic/claude-opus-5-5")
+    assert agent_spec("agent:steward", args) == ("steward", "anthropic/claude-sonnet-5-5")
+    assert agent_spec("agent:steward@foundry/gpt-5.2", args) == ("steward", "foundry/gpt-5.2")
 
 
 def test_an_account_error_stops_the_game(game: Host) -> None:

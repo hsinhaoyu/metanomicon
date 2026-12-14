@@ -9,14 +9,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
-from .paths import project_home
+from .models import BUILTIN_DEFAULTS, default_model, resolve
 
-DEFAULT_MODEL = "claude-sonnet-5-5"
+DEFAULT_MODEL = BUILTIN_DEFAULTS["model"]   # when models.toml names no default
 TOOL_OUTPUT_LIMIT = 8_000    # characters of one tool result the agent sees
 
 
@@ -26,10 +26,16 @@ class ServiceUnavailable(RuntimeError):
     resumed; no seat is given a default answer for it."""
 
 
-# Phrases in the API's error messages that mean the account, not the
+# Phrases in the providers' error messages that mean the account, not the
 # request, is the problem (prose11 stopped on the first one).
 _ACCOUNT_ERRORS = ("credit balance is too low", "invalid x-api-key", "authentication_error",
-                   "permission_error", "billing", "api key")
+                   "permission_error", "billing", "api key", "insufficient_quota",
+                   "exceeded your current quota", "az login")
+# HTTP statuses that mean the same, whatever the provider's wording:
+# unauthorized, payment required, forbidden.
+_ACCOUNT_STATUSES = (401, 402, 403)
+# Azure sign-in failures: not signed in, or the token was refused.
+_ACCOUNT_ERROR_TYPES = ("ClientAuthenticationError", "CredentialUnavailableError")
 
 
 def is_account_error(error: BaseException) -> bool:
@@ -42,6 +48,10 @@ def is_account_error(error: BaseException) -> bool:
         if e is None or id(e) in seen:
             continue
         seen.add(id(e))
+        if type(e).__name__ in _ACCOUNT_ERROR_TYPES:
+            return True
+        if getattr(e, "status_code", None) in _ACCOUNT_STATUSES:
+            return True
         text = f"{type(e).__name__} {e}".lower()
         if any(phrase in text for phrase in _ACCOUNT_ERRORS):
             return True
@@ -52,16 +62,20 @@ def is_account_error(error: BaseException) -> bool:
 @dataclass
 class AgentConfig:
     character: str                 # a file in the game's prompts/characters/, without .md
-    model: str = DEFAULT_MODEL
-    provider: str = "anthropic"
+    # PROVIDER/MODEL, an alias or a bare claude-... name: see common/models.py
+    model: str = field(default_factory=default_model)
     max_tool_calls: int = 12
     time_limit: float = 300.0      # seconds for one request
     max_tokens: int = 8_000
-    cache_prompts: bool = True     # Anthropic prompt caching
+    cache_prompts: bool = True     # prompt caching, where the provider has it
+
+    def caching(self) -> bool:
+        """Whether this seat's requests mark the prompt for caching."""
+        return self.cache_prompts and resolve(self.model).caching
 
 
 def make_client(config: AgentConfig) -> Any:
-    """An Agent Framework chat client for the seat's provider."""
+    """An Agent Framework chat client for the seat's model, from its provider."""
     limits = {
         # Our own tool wrappers enforce the budget and tell the agent to
         # answer; these are the framework's backstop.
@@ -71,16 +85,8 @@ def make_client(config: AgentConfig) -> Any:
         # Code Nomic's host answers one query at a time.
         "allow_concurrent_invocation": False,
     }
-    if config.provider == "anthropic":
-        from agent_framework.anthropic import AnthropicClient
-
-        env_file = project_home() / ".env"
-        return AnthropicClient(
-            model=config.model,
-            function_invocation_configuration=limits,
-            env_file_path=str(env_file) if env_file.exists() else None,
-        )
-    raise ValueError(f"unknown provider {config.provider!r} (known: anthropic)")
+    choice = resolve(config.model)
+    return choice.handler.client(choice, limits)
 
 
 def clip(text: str, limit: int = TOOL_OUTPUT_LIMIT) -> str:
@@ -121,9 +127,13 @@ def read_structured(response: Any, model: type[M]) -> tuple[M | None, str | None
 
 async def run_structured(client: Any, instructions: str, prompt: str, model: type[M], *,
                          name: str, tools: list[Any] | None = None, max_tokens: int = 8_000,
-                         cache: bool = True,
+                         cache: bool = True, log_instructions: bool = False,
                          check: Callable[[M], str | None] = lambda answer: None,
                          log: Callable[..., None] = lambda event, **fields: None) -> M | None:
+    """One request: the answer, validated and passed by check, or None after
+    a failed retry. check may also tidy the answer in place. cache marks the
+    prompt for prompt caching (Claude's cache_control), so pass it only for
+    models whose provider has it: AgentConfig.caching() says."""
     from agent_framework import Agent
 
     system: Any = ([{"type": "text", "text": instructions, "cache_control": {"type": "ephemeral"}}]
@@ -134,7 +144,7 @@ async def run_structured(client: Any, instructions: str, prompt: str, model: typ
     if cache:
         options["cache_control"] = {"type": "ephemeral"}
     message = prompt
-    log("prompt", prompt=prompt)
+    log("prompt", **({"instructions": instructions} if log_instructions else {}), prompt=prompt)
     for attempt in (1, 2):
         response = await agent.run(message, session=session, options=options)
         finish = finish_reason(response)
@@ -157,7 +167,7 @@ async def run_structured(client: Any, instructions: str, prompt: str, model: typ
             session = agent.create_session()
             message = prompt
         else:
-            message = f"Your answer could not be used: {problem}. Answer again."
+            message = f"Your answer could not be used: {problem}. Answer the same request again."
     return None
 
 

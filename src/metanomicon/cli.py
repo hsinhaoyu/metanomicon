@@ -11,18 +11,19 @@ are English, run by a Clerk model.
 
 Seat kinds: human (at this terminal), passer (always passes, stays silent,
 votes no), supporter (always passes, votes yes), agent:CHARACTER (an AI
-player with a character from the game's prompts/characters/, on the
-Anthropic API; needs
-ANTHROPIC_API_KEY in the environment or in .env at the project root).
+player with a character from the game's prompts/characters/).
 agent:CHARACTER@MODEL gives one seat its own model, e.g.
-agent:lawyer@claude-opus-5-5; other agent seats use --model.
+agent:lawyer@anthropic/claude-opus-5-5 or agent:lawyer@foundry/gpt-5.2;
+other agent seats use --model. A model is PROVIDER/MODEL, a bare claude-...
+name (Anthropic), or an alias from models.toml at the project root, which
+also holds each provider's settings and the default models (see
+models.example.toml and common/models.py).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -31,16 +32,25 @@ from .code_nomic.agents import AgentSeat
 from .code_nomic.host import Host
 from .code_nomic.seats import HumanSeat, ScriptedSeat, Seat
 from .code_nomic.table import play
-from .common.llm import DEFAULT_MODEL, AgentConfig, ServiceUnavailable
-from .common.paths import code_nomic_home, project_home, prose_nomic_home, ruleset_path
+from .common.llm import AgentConfig, ServiceUnavailable
+from .common.models import canonical, default_model, missing_setup
+from .common.paths import code_nomic_home, prose_nomic_home, ruleset_path
 
 if TYPE_CHECKING:
     from .prose_nomic import ProseSeat
 
 
 SETUP_FILE = "seats.json"
-OPTION_DEFAULTS: dict[str, Any] = {"model": DEFAULT_MODEL, "max_tokens": 8_000,
+OPTION_DEFAULTS: dict[str, Any] = {"model": None, "max_tokens": 8_000,   # model: models.toml's default
                                    "tool_calls": 12, "time_limit": 300.0}
+
+
+def model_name(spec: str) -> str:
+    """A model as saved in a game's setup: PROVIDER/MODEL, aliases spelled out."""
+    try:
+        return canonical(spec)
+    except ValueError as e:
+        raise SystemExit(str(e))
 
 
 def resolve_options(args: argparse.Namespace, saved: dict[str, Any] | None = None) -> None:
@@ -50,6 +60,10 @@ def resolve_options(args: argparse.Namespace, saved: dict[str, Any] | None = Non
     for key, default in OPTION_DEFAULTS.items():
         if getattr(args, key, None) is None:
             setattr(args, key, saved.get(key, default))
+    args.model = model_name(args.model or default_model())
+    if hasattr(args, "clerk_model"):   # Prose Nomic
+        args.clerk_model = model_name(args.clerk_model or saved.get("clerk_model")
+                                      or default_model("clerk"))
 
 
 def seat_specs(specs: list[str], args: argparse.Namespace) -> list[dict[str, str]]:
@@ -70,6 +84,8 @@ def save_setup(directory: str | Path, specs: list[str], args: argparse.Namespace
     so the game can be resumed and read later without the command line."""
     setup = {"seats": seat_specs(specs, args),
              "options": {key: getattr(args, key) for key in OPTION_DEFAULTS}}
+    if getattr(args, "clerk_model", None):
+        setup["options"]["clerk_model"] = args.clerk_model
     # the starting rules are chosen once, by new; resume keeps what was saved
     rules = getattr(args, "rules", None) or (load_setup(directory) or {}).get("rules")
     if rules:
@@ -99,12 +115,12 @@ def resume_specs(args: argparse.Namespace) -> list[str]:
 
 
 def agent_spec(kind: str, args: argparse.Namespace | None) -> tuple[str, str]:
-    """agent:CHARACTER or agent:CHARACTER@MODEL, as (character, model).
+    """agent:CHARACTER or agent:CHARACTER@MODEL, as (character, PROVIDER/MODEL).
     Without @MODEL the seat uses --model."""
     character, _, model = kind.split(":", 1)[1].partition("@")
     if not character:
         raise SystemExit(f"no character in seat kind {kind!r}")
-    return character, model or getattr(args, "model", None) or DEFAULT_MODEL
+    return character, model_name(model or getattr(args, "model", None) or default_model())
 
 
 def make_seat(name: str, kind: str, args: argparse.Namespace | None = None) -> Seat:
@@ -136,18 +152,23 @@ def parse_seats(specs: list[str], args: argparse.Namespace | None = None) -> dic
     return seats
 
 
-def anthropic_key_available() -> bool:
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        return True
-    env = project_home() / ".env"
-    return env.exists() and any(line.strip().startswith("ANTHROPIC_API_KEY=")
-                                for line in env.read_text(encoding="utf-8").splitlines())
+def check_models(models: list[str]) -> None:
+    """Stop before the game starts if any model it uses cannot take requests
+    (no key, no endpoint, a client not installed)."""
+    problems = list(dict.fromkeys(p for m in dict.fromkeys(models) if (p := missing_setup(m))))
+    if problems:
+        raise SystemExit("\n".join(problems))
+
+
+def agent_models(seats: dict[str, Any]) -> list[str]:
+    return [seat.config.model for seat in seats.values() if hasattr(seat, "config")]
 
 
 def add_agent_options(parser: argparse.ArgumentParser) -> None:
     # Defaults are None so that resume can tell an option given on the
     # command line from one to take from the game's saved setup.
-    parser.add_argument("--model", help=f"model for agent seats (default {DEFAULT_MODEL})")
+    parser.add_argument("--model", help="model for agent seats: PROVIDER/MODEL or an alias from "
+                        "models.toml (default: models.toml's default, else anthropic/claude-sonnet-5-5)")
     parser.add_argument("--max-tokens", type=int,
                         help="longest answer an agent may write, in tokens (default 8000)")
     parser.add_argument("--tool-calls", type=int,
@@ -198,9 +219,7 @@ def prose_main(args: argparse.Namespace) -> None:
         seats[name] = make_prose_seat(name, kind or "human", args)
     if len(seats) < 2:
         raise SystemExit("a game needs at least two seats")
-    if not anthropic_key_available():
-        raise SystemExit("the Clerk needs ANTHROPIC_API_KEY, in the environment or in "
-                         f"{project_home() / '.env'}")
+    check_models(agent_models(seats) + [args.clerk_model])
     if args.action == "new":
         rules_file = ruleset_path(prose_nomic_home(), args.rules, "initial-rules.md", ".md")
         try:
@@ -221,6 +240,7 @@ def prose_main(args: argparse.Namespace) -> None:
             raise SystemExit(f"this game's seats are {', '.join(game.state['seats'])}")
     save_setup(args.directory, specs, args)
     clerk = Clerk(ClerkConfig(model=args.clerk_model))
+    print(f"The Clerk: {args.clerk_model}")
     try:
         result = play_prose(game, clerk, seats)
     except KeyboardInterrupt:
@@ -273,7 +293,8 @@ def main(argv: list[str] | None = None) -> None:
             p.add_argument("--target", type=int,
                            help="points to win, written into rule 207 (default: the rules' 20)")
             p.add_argument("--rules", help=rules_help)
-        p.add_argument("--clerk-model", default="claude-opus-5-5", help="model for the Clerk")
+        p.add_argument("--clerk-model", help="model for the Clerk (default: models.toml's clerk "
+                       "default, else anthropic/claude-opus-5-5; resume: the saved one)")
         add_agent_options(p)
 
     args = parser.parse_args(argv)
@@ -290,9 +311,7 @@ def code_main(args: argparse.Namespace) -> None:
     else:
         specs = resume_specs(args)
     seats = parse_seats(specs, args)
-    if any(isinstance(s, AgentSeat) for s in seats.values()) and not anthropic_key_available():
-        raise SystemExit("agent seats need ANTHROPIC_API_KEY, in the environment or in "
-                         f"{project_home() / '.env'}")
+    check_models(agent_models(seats))
     if len(seats) < 2:
         raise SystemExit("a game needs at least two seats")
 
