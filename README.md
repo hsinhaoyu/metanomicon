@@ -391,3 +391,11 @@ games/               saved games (not in git)
 
 The design, and the decisions behind it, are in
 `docs/Metanomicon Design Document.md`.
+
+## License
+
+[MIT](LICENSE): use, change and share it freely, keeping the copyright
+notice. The exception is Peter Suber's
+Initial Set of Rules in `prose-nomic/rulesets/` (`suber.md`, and
+`suber-30.md`, which changes one rule), which is Suber's text and is not
+covered by this license.

@@ -3,6 +3,8 @@ name = "metanomicon"
 version = "0.1.0"
 description = "Metanomicon: AI agents play Nomic two ways, with rules in code (Code Nomic) and in English (Prose Nomic)."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Hsin-Hao Yu", email = "hsinhaohh.yu@gmail.com" }
 ]
