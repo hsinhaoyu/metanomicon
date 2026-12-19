@@ -109,10 +109,8 @@ class HumanSeat(Seat):
         self.output(request.get("body", ""))
         self.output("(type help for commands)")
         while True:
-            try:
-                line = self.input(f"{self.name}> ").strip()
-            except EOFError:
-                return DEFAULT_REPLIES.get(kind, "#f")
+            # end of input (Ctrl-D, or stdin closed) stops the game, as Ctrl-C does
+            line = self.input(f"{self.name}> ").strip()
             if not line:
                 continue
             command, _, rest = line.partition(" ")

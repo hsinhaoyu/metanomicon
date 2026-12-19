@@ -6,7 +6,6 @@ a dict: reply (plain text) and dispute (a call for judgment, or "").
 
 from __future__ import annotations
 
-import asyncio
 import re
 from collections.abc import Callable
 from typing import Annotated, Any
@@ -14,7 +13,7 @@ from typing import Annotated, Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..common.llm import (AgentConfig, ServiceUnavailable, clip, is_account_error, make_client,
-                          run_structured)
+                          run_request, run_structured)
 from ..common.memory import AgentFiles
 from ..common.paths import prose_nomic_home
 from ..common.prompts import load_instructions
@@ -91,10 +90,9 @@ class HumanProseSeat(ProseSeat):
         lines: list[str] = []
         dispute = ""
         while True:
-            try:
-                line = self.input(f"{self.name}> ")
-            except EOFError:
-                break
+            # end of input (Ctrl-D, or stdin closed) stops the game, as Ctrl-C
+            # does, rather than answering for the player
+            line = self.input(f"{self.name}> ")
             if not line.strip():
                 if lines:
                     break
@@ -221,13 +219,15 @@ class ProseAgentSeat(ProseSeat):
             return None
 
         try:
-            answer = asyncio.run(asyncio.wait_for(
-                run_structured(self.client_factory(self.config), self.instructions,
-                               self.prompt(request, game), ProseAnswer, name=self.name,
-                               tools=self.tools(), max_tokens=self.config.max_tokens,
-                               cache=self.config.caching(),
-                               check=check, log=self.log),
-                timeout=self.config.time_limit + 120))
+            answer = run_request(
+                self.client_factory(self.config),
+                lambda client: run_structured(client, self.instructions,
+                                              self.prompt(request, game), ProseAnswer,
+                                              name=self.name, tools=self.tools(),
+                                              max_tokens=self.config.max_tokens,
+                                              cache=self.config.caching(),
+                                              check=check, log=self.log),
+                timeout=self.config.time_limit + 120)
         except Exception as e:  # any failure counts as the default answer...
             self.log("failure", error=f"{type(e).__name__}: {e}")
             if is_account_error(e):  # ...except one that stops every seat

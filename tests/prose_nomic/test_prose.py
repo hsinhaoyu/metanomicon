@@ -344,3 +344,15 @@ def test_is_account_error() -> None:
     assert is_account_error(RuntimeError("401 authentication_error: invalid x-api-key"))
     assert not is_account_error(RuntimeError("timed out"))
     assert not is_account_error(TimeoutError())
+
+
+def test_end_of_input_at_a_human_seat_stops_the_game(tmp_path):
+    """Ctrl-D must not answer for the player (it used to pass their turn)."""
+    from metanomicon.prose_nomic.seats import HumanProseSeat
+
+    def typed(prompt):
+        raise EOFError
+
+    seat = HumanProseSeat("ada", input_fn=typed, output_fn=lambda text: None)
+    with pytest.raises(EOFError):
+        seat.respond({"kind": "action", "turn": 1, "text": "Your turn."}, game=None)

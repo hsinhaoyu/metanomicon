@@ -243,7 +243,7 @@ def prose_main(args: argparse.Namespace) -> None:
     print(f"The Clerk: {args.clerk_model}")
     try:
         result = play_prose(game, clerk, seats)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):  # Ctrl-C, or Ctrl-D at a human seat
         print("\nStopped. Resume with: metanomicon prose resume", args.directory, file=sys.stderr)
         result = None
     except ServiceUnavailable as e:
@@ -325,7 +325,7 @@ def code_main(args: argparse.Namespace) -> None:
     save_setup(args.directory, specs, args)
     try:
         result = play(host, seats, show_records=args.show_records)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):  # Ctrl-C, or Ctrl-D at a human seat
         print("\nStopped. Resume with: metanomicon code resume", args.directory, file=sys.stderr)
         result = None
     except ServiceUnavailable as e:

@@ -13,7 +13,6 @@ common.memory, in the game's agents/ folder.
 
 from __future__ import annotations
 
-import asyncio
 import re
 import time
 from collections.abc import Callable
@@ -22,7 +21,8 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..common.llm import AgentConfig, ServiceUnavailable, clip, is_account_error, make_client, run_structured
+from ..common.llm import (AgentConfig, ServiceUnavailable, clip, is_account_error, make_client,
+                          run_request, run_structured)
 from ..common.memory import AgentFiles
 from ..common.paths import code_nomic_home
 from ..common.prompts import load_instructions as load_prompts
@@ -317,8 +317,9 @@ class AgentSeat(Seat):
         fallback = DEFAULT_REPLIES.get(kind, "#f")
         self.output(f"== {self.name} (AI): {kind}, turn {request.get('turn')} ==")
         try:
-            answer = asyncio.run(asyncio.wait_for(
-                self._answer(request, host), timeout=self.config.time_limit + 120))
+            answer = run_request(self.client_factory(self.config),
+                                 lambda client: self._answer(client, request, host),
+                                 timeout=self.config.time_limit + 120)
         except Exception as e:  # any failure counts as passing or abstaining...
             self.log("failure", error=f"{type(e).__name__}: {e}")
             if is_account_error(e):  # ...except one that stops every seat
@@ -332,7 +333,7 @@ class AgentSeat(Seat):
             files.add_note(request.get("turn"), kind, answer.note)
         return answer.reply.strip()
 
-    async def _answer(self, request: dict, host: Host) -> Answer | None:
+    async def _answer(self, client: Any, request: dict, host: Host) -> Answer | None:
         kind = request["kind"]
 
         def check(answer: Answer) -> str | None:
@@ -349,7 +350,7 @@ class AgentSeat(Seat):
                 self.output(f"   {self.name}'s reply was unusable: {fields['problem']}")
 
         answer = await run_structured(
-            self.client_factory(self.config), self.instructions, self.prompt(request, host), Answer,
+            client, self.instructions, self.prompt(request, host), Answer,
             name=self.name, tools=self.tools(), max_tokens=self.config.max_tokens,
             cache=self.config.caching(), log_instructions=True, check=check, log=log)
         if answer is None:

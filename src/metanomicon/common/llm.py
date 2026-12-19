@@ -7,8 +7,10 @@ our own; a failed answer gets one retry with the problem stated.
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
@@ -87,6 +89,35 @@ def make_client(config: AgentConfig) -> Any:
     }
     choice = resolve(config.model)
     return choice.handler.client(choice, limits)
+
+
+T = TypeVar("T")
+
+
+async def close_client(client: Any) -> None:
+    """Close a chat client's connections, if it has a close method."""
+    close = getattr(client, "close", None)
+    if close is None:
+        return
+    try:
+        result = close()
+        if inspect.isawaitable(result):
+            await result
+    except Exception:  # closing is tidying up: never let it cost an answer
+        pass
+
+
+def run_request(client: Any, work: Callable[[Any], Awaitable[T]], timeout: float) -> T:
+    """Run work(client) on a new event loop, within timeout, and close the
+    client on that same loop. A client left open is closed later by the
+    garbage collector, after its loop has gone, and prints "Event loop is
+    closed" tracebacks."""
+    async def go() -> T:
+        try:
+            return await asyncio.wait_for(work(client), timeout)
+        finally:
+            await close_client(client)
+    return asyncio.run(go())
 
 
 def clip(text: str, limit: int = TOOL_OUTPUT_LIMIT) -> str:

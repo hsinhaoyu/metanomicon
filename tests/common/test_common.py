@@ -84,3 +84,33 @@ def test_ruleset_path(tmp_path: Path) -> None:
         ruleset_path(home, "nosuch", "initial-rules.md", ".md")
     with pytest.raises(SystemExit, match="no rules file"):
         ruleset_path(home, str(tmp_path / "missing.md"), "initial-rules.md", ".md")
+
+
+def test_run_request_closes_the_client_on_its_own_loop():
+    """A client left open is closed by the garbage collector after its event
+    loop has gone, which prints "Event loop is closed" tracebacks."""
+    import asyncio
+
+    from metanomicon.common.llm import run_request
+
+    class Client:
+        loop = closed_on = None
+
+        async def close(self):
+            self.closed_on = asyncio.get_running_loop()
+
+    async def work(client):
+        client.loop = asyncio.get_running_loop()
+        return "answer"
+
+    client = Client()
+    assert run_request(client, work, timeout=5) == "answer"
+    assert client.closed_on is client.loop is not None
+
+    async def fail(client):
+        raise ValueError("no")
+
+    client = Client()
+    with pytest.raises(ValueError):
+        run_request(client, fail, timeout=5)
+    assert client.closed_on is not None

@@ -8,7 +8,6 @@ to ask whom next. The program around it carries the step out.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import random
 import re
@@ -19,7 +18,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..common.llm import AgentConfig, ServiceUnavailable, is_account_error, make_client, run_structured
+from ..common.llm import (AgentConfig, ServiceUnavailable, is_account_error, make_client,
+                          run_request, run_structured)
 from ..common.models import BUILTIN_DEFAULTS, default_model
 from ..common.paths import prose_nomic_home
 from .game import ProseGame
@@ -160,13 +160,14 @@ class Clerk:
             return "; ".join(problems) if problems else None
 
         try:
-            return asyncio.run(asyncio.wait_for(
-                run_structured(self.client_factory(self.config), self.instructions,
-                               self.prompt(game, replies, notes), ClerkStep, name="clerk",
-                               max_tokens=self.config.max_tokens,
-                               cache=self.config.agent_config().caching(),
-                               check=check, log=self.log),
-                timeout=self.config.time_limit + 120))
+            return run_request(
+                self.client_factory(self.config),
+                lambda client: run_structured(client, self.instructions,
+                                              self.prompt(game, replies, notes), ClerkStep,
+                                              name="clerk", max_tokens=self.config.max_tokens,
+                                              cache=self.config.agent_config().caching(),
+                                              check=check, log=self.log),
+                timeout=self.config.time_limit + 120)
         except Exception as e:  # recorded; the loop decides what to do
             self.log("failure", error=f"{type(e).__name__}: {e}")
             if is_account_error(e):  # no use trying again: stop the game now
